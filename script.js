@@ -556,8 +556,10 @@
           width: 248,
           height: 12,
           rotation: 0,
+          angularVelocity: 0,
           maxTilt: 0.28,
           stress: 0,
+          stabilityLevel: "safe",
         },
         payload: {
           x: 0,
@@ -610,13 +612,23 @@
       objs.polariscope.shardCount = Math.max(6, Math.floor(symCount));
       objs.polariscope.intensity = intensity;
 
-      // 2. Tilting Support Beam
+      // 2. Tilting Support Beam (smooth spring-damped reaction to emitter & crystal torque)
+      const crystalTorque = (objs.payload.slideOffset / objs.payload.maxOffset) * 0.09;
       const targetTilt = clamp(
-        emitterNormX * objs.beam.maxTilt + Math.sin(this.state.polarizerAngle) * 0.06,
+        emitterNormX * objs.beam.maxTilt +
+          Math.sin(this.state.polarizerAngle) * 0.05 +
+          crystalTorque,
         -objs.beam.maxTilt,
         objs.beam.maxTilt
       );
-      objs.beam.rotation += (targetTilt - objs.beam.rotation) * Math.min(1, dt * 6);
+      const tiltError = targetTilt - objs.beam.rotation;
+      objs.beam.angularVelocity += tiltError * 26 * dt;
+      objs.beam.angularVelocity *= Math.max(0, 1 - 6.8 * dt);
+      objs.beam.rotation = clamp(
+        objs.beam.rotation + objs.beam.angularVelocity * dt,
+        -objs.beam.maxTilt,
+        objs.beam.maxTilt
+      );
       const structuralStress = clamp(
         (1 - intensity) * 0.55 + Math.abs(objs.beam.rotation) * 1.4,
         0,
@@ -648,11 +660,23 @@
       pLoad.x = Math.cos(tilt) * pLoad.slideOffset;
       pLoad.y = objs.beam.y - 28 + Math.sin(tilt) * pLoad.slideOffset;
       pLoad.rotation = tilt * 0.9;
-      pLoad.stability = clamp(
-        1 - Math.abs(pLoad.slideOffset) / pLoad.maxOffset,
-        0,
-        1
-      );
+      const distanceFromCenter = Math.abs(pLoad.slideOffset);
+      pLoad.stability = clamp(1 - distanceFromCenter / pLoad.maxOffset, 0, 1);
+
+      const prevStabLevel = objs.beam.stabilityLevel;
+      objs.beam.stabilityLevel =
+        pLoad.stability > 0.62
+          ? "safe"
+          : pLoad.stability > 0.3
+          ? "warning"
+          : "critical";
+      if (
+        objs.beam.stabilityLevel === "critical" &&
+        prevStabLevel !== "critical" &&
+        this.currentState === GAME_STATES.PLAYING
+      ) {
+        this._playTone(233.08, 0.12, "triangle", 0.04);
+      }
       pLoad.stress = clamp(structuralStress * 0.7 + (1 - pLoad.stability) * 0.55, 0, 1);
       pLoad.pulse =
         0.5 + 0.5 * Math.sin(this.state.elapsed * (3 + pLoad.stress * 6));
@@ -1927,21 +1951,42 @@
       ctx.stroke();
       ctx.restore();
 
-      // Crystal stability micro-gauge below beam fulcrum
+      // Crystal stability meter below beam fulcrum (safe / warning / critical)
       const stab = objs.payload.stability;
-      const sbW = 92;
-      const sbH = 5;
+      const stabLevel = objs.beam.stabilityLevel;
+      const stabColor =
+        stabLevel === "safe"
+          ? "#3ef5c5"
+          : stabLevel === "warning"
+          ? CONFIG.palette.amber
+          : CONFIG.palette.danger;
+      const sbW = 128;
+      const sbH = 6;
       const sbX = beam.x - sbW * 0.5;
       const sbY = beam.y + 20;
       ctx.save();
-      ctx.fillStyle = "rgba(7, 11, 24, 0.8)";
-      ctx.fillRect(sbX, sbY, sbW, sbH);
-      ctx.fillStyle =
-        stab > 0.6 ? "#3ef5c5" : stab > 0.3 ? CONFIG.palette.amber : CONFIG.palette.danger;
-      ctx.fillRect(sbX, sbY, sbW * stab, sbH);
-      ctx.strokeStyle = "rgba(216, 178, 100, 0.4)";
+      ctx.fillStyle = "rgba(7, 11, 24, 0.85)";
+      roundRectPath(ctx, sbX, sbY, sbW, sbH, 3);
+      ctx.fill();
+      ctx.fillStyle = stabColor;
+      if (stab > 0.01) {
+        roundRectPath(ctx, sbX, sbY, sbW * stab, sbH, 3);
+        ctx.fill();
+      }
+      ctx.strokeStyle = "rgba(216, 178, 100, 0.45)";
       ctx.lineWidth = 0.9;
-      ctx.strokeRect(sbX, sbY, sbW, sbH);
+      roundRectPath(ctx, sbX, sbY, sbW, sbH, 3);
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.font = "700 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = stabColor;
+      ctx.fillText(
+        `STABILITY ${Math.round(stab * 100)}% · ${stabLevel.toUpperCase()}`,
+        beam.x,
+        sbY + sbH + 4
+      );
       ctx.restore();
 
       // 5. Fragile Crystal Payload
