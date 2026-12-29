@@ -168,6 +168,14 @@
     ctx.closePath();
   }
 
+  const PREVENT_KEY_CODES = new Set([
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Space",
+  ]);
+
   /* =========================================================================
    * 3. Input Manager (Keyboard + Mouse / Pointer + Wheel)
    * ========================================================================= */
@@ -266,14 +274,7 @@
     }
 
     _onKeyDown(event) {
-      const preventCodes = new Set([
-        "ArrowUp",
-        "ArrowDown",
-        "ArrowLeft",
-        "ArrowRight",
-        "Space",
-      ]);
-      if (preventCodes.has(event.code)) {
+      if (PREVENT_KEY_CODES.has(event.code)) {
         event.preventDefault();
       }
       if (!event.repeat) {
