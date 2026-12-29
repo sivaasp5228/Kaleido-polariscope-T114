@@ -2536,16 +2536,6 @@
 
       const pct = Math.round(intensity * 100);
       const timeLow = timeRemaining <= 10;
-
-      ctx.save();
-      ctx.textAlign = "left";
-      ctx.textBaseline = "top";
-      ctx.font = "700 18px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = CONFIG.palette.brass;
-      ctx.fillText(`LVL ${level.id}: ${level.name.toUpperCase()}`, 28, 24);
-
-      ctx.font = "500 13px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = CONFIG.palette.muted;
       const scannedCount =
         this.gameplayObjects && typeof this.gameplayObjects.revealedBridges === "number"
           ? this.gameplayObjects.revealedBridges
@@ -2554,6 +2544,10 @@
         this.gameplayObjects && this.gameplayObjects.bridges
           ? this.gameplayObjects.bridges.length
           : 4;
+      const verifiedCount =
+        this.gameplayObjects && this.gameplayObjects.bridges
+          ? this.gameplayObjects.bridges.filter((b) => b.status === "verified").length
+          : 0;
       const critAxes =
         this.gameplayObjects && this.gameplayObjects.symmetryAxes
           ? this.gameplayObjects.symmetryAxes.filter((a) => a.status === "critical").length
@@ -2562,29 +2556,67 @@
         this.gameplayObjects && this.gameplayObjects.symmetryAxes
           ? this.gameplayObjects.symmetryAxes.length
           : symmetryCount;
-      const axisSuffix = critAxes > 0 ? `   |   CRIT AXES ${critAxes}/${totalAxes}` : "";
-      ctx.fillText(
-        `SCORE ${totalScore}   |   HARMONICS ${harmonicsCaptured}/${level.requiredHarmonics}   |   SCANNED ${scannedCount}/${totalBridges}   |   ${symmetryCount}-FOLD${axisSuffix}`,
-        28,
-        50
-      );
-
-      ctx.textAlign = "right";
-      ctx.font = "700 15px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = timeLow ? CONFIG.palette.danger : CONFIG.palette.white;
-      ctx.fillText(`TIME ${timeRemaining.toFixed(1)}s`, CONFIG.logicalWidth - 28, 24);
-
-      ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle =
-        intensity >= level.lockThreshold
+      const stabPct =
+        this.gameplayObjects && this.gameplayObjects.payload
+          ? Math.round(this.gameplayObjects.payload.stability * 100)
+          : 100;
+      const stabLevel =
+        this.gameplayObjects && this.gameplayObjects.beam
+          ? this.gameplayObjects.beam.stabilityLevel
+          : "safe";
+      const stabColor =
+        stabLevel === "safe"
+          ? "#3ef5c5"
+          : stabLevel === "warning"
           ? CONFIG.palette.amber
-          : CONFIG.palette.cyan;
+          : CONFIG.palette.danger;
+
+      ctx.save();
+
+      // Top-Left Stained-Glass HUD Card: Level, Objective & Bridge Status
+      this._drawPanel(ctx, 18, 14, 300, 68);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.font = "700 14px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.brass;
+      ctx.fillText(`LVL ${level.id}: ${level.name.toUpperCase()}`, 30, 24);
+
+      ctx.font = "500 11px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.white;
       ctx.fillText(
-        `ALIGN ${pct}%  ·  POL ${radToDeg(polarizerAngle).toFixed(0)}° / TGT ${radToDeg(targetAngle).toFixed(0)}°  ·  ${fps} FPS`,
-        CONFIG.logicalWidth - 28,
-        48
+        `OBJECTIVE ${harmonicsCaptured}/${level.requiredHarmonics} HARMONICS  ·  SCORE ${totalScore}`,
+        30,
+        45
+      );
+      ctx.fillStyle = CONFIG.palette.muted;
+      ctx.fillText(
+        `BRIDGES: ${scannedCount}/${totalBridges} SCANNED  ·  ${verifiedCount} SAFE`,
+        30,
+        62
       );
 
+      // Top-Right Stained-Glass HUD Card: Timer, Stability & Symmetry Axes
+      this._drawPanel(ctx, CONFIG.logicalWidth - 318, 14, 300, 68);
+      ctx.textAlign = "right";
+      ctx.font = "700 14px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = timeLow ? CONFIG.palette.danger : CONFIG.palette.white;
+      ctx.fillText(`TIME ${timeRemaining.toFixed(1)}s`, CONFIG.logicalWidth - 30, 24);
+
+      ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = stabColor;
+      ctx.fillText(
+        `STABILITY ${stabPct}% (${stabLevel.toUpperCase()})  ·  ALIGN ${pct}%`,
+        CONFIG.logicalWidth - 30,
+        45
+      );
+      ctx.fillStyle = critAxes > 0 ? CONFIG.palette.danger : CONFIG.palette.cyan;
+      ctx.fillText(
+        `${symmetryCount}-FOLD  ·  ${critAxes > 0 ? `CRIT ${critAxes}/${totalAxes}` : "AXES NOMINAL"}  ·  ${radToDeg(polarizerAngle).toFixed(0)}°/${radToDeg(targetAngle).toFixed(0)}°`,
+        CONFIG.logicalWidth - 30,
+        62
+      );
+
+      // Top-Center Stage Instability Meter
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       const zone = this.state.alignmentZone;
@@ -2600,16 +2632,15 @@
           : zone === "partial"
           ? "PARTIAL ALIGNMENT"
           : "MISALIGNED · DANGER";
-      ctx.font = "700 12px 'Segoe UI', system-ui, sans-serif";
+      ctx.font = "700 11px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = zoneColor;
-      ctx.fillText(zoneLabel, CONFIG.logicalWidth * 0.5, 22);
+      ctx.fillText(zoneLabel, CONFIG.logicalWidth * 0.5, 18);
 
-      // Compact exposure / overwhelm gauge bar
-      const barW = 200;
+      const barW = 216;
       const barH = 8;
       const barX = CONFIG.logicalWidth * 0.5 - barW * 0.5;
-      const barY = 42;
-      ctx.fillStyle = "rgba(18, 24, 48, 0.85)";
+      const barY = 36;
+      ctx.fillStyle = "rgba(18, 24, 48, 0.88)";
       roundRectPath(ctx, barX, barY, barW, barH, 4);
       ctx.fill();
       if (this.state.stealthExposure > 0.01) {
@@ -2627,25 +2658,42 @@
       roundRectPath(ctx, barX, barY, barW, barH, 4);
       ctx.stroke();
 
-      ctx.textAlign = "center";
-      ctx.textBaseline = "bottom";
-      ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = "rgba(238, 244, 255, 0.5)";
+      ctx.font = "500 10px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "rgba(238, 244, 255, 0.52)";
       ctx.fillText(
-        "Q/E or Wheel: Rotate  ·  WASD/Arrows or Drag: Shift  ·  1-4: Symmetry  ·  Space: Pulse  ·  P/Esc: Pause  ·  R: Restart",
+        `INSTABILITY ${Math.round(this.state.stealthExposure * 100)}%  ·  ${fps} FPS`,
         CONFIG.logicalWidth * 0.5,
-        CONFIG.logicalHeight - 20
+        48
+      );
+
+      // Bottom-center controls hint pill
+      const hintW = 720;
+      const hintH = 26;
+      const hintX = CONFIG.logicalWidth * 0.5 - hintW * 0.5;
+      const hintY = CONFIG.logicalHeight - 36;
+      roundRectPath(ctx, hintX, hintY, hintW, hintH, 6);
+      ctx.fillStyle = "rgba(6, 10, 24, 0.72)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(216, 178, 100, 0.28)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "500 11px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "rgba(238, 244, 255, 0.68)";
+      ctx.fillText(
+        "Q/E or Wheel: Rotate  ·  WASD/Arrows or Drag: Shift  ·  1-4: Symmetry  ·  Click Safe Bridge: Verify  ·  Space: Pulse  ·  P/Esc: Pause  ·  R: Restart",
+        CONFIG.logicalWidth * 0.5,
+        hintY + hintH * 0.5
       );
 
       // Level 1 guided contextual instruction banner
       if (level.guided && this.gameplayObjects) {
-        const revealed = this.gameplayObjects.revealedBridges || 0;
-        const verifiedSafe = this.gameplayObjects.bridges.some(
-          (b) => b.status === "verified"
-        );
+        const verifiedSafe = verifiedCount > 0;
         let tip =
           "GUIDE 1/3 · Rotate with Q/E, Mouse Wheel, or Drag to scan a transparent bridge";
-        if (revealed > 0 && !verifiedSafe) {
+        if (scannedCount > 0 && !verifiedSafe) {
           tip =
             "GUIDE 2/3 · Click the glowing SAFE bridge to verify it (+50 pts) & calm the axes";
         } else if (verifiedSafe) {
@@ -2653,13 +2701,12 @@
             "GUIDE 3/3 · Align the cyan axis with the dashed gold target & hold (or press Space)";
         }
 
-        ctx.save();
         const gw = 610;
         const gh = 26;
         const gx = CONFIG.logicalWidth * 0.5 - gw * 0.5;
-        const gy = 62;
+        const gy = 66;
         roundRectPath(ctx, gx, gy, gw, gh, 6);
-        ctx.fillStyle = "rgba(6, 12, 28, 0.78)";
+        ctx.fillStyle = "rgba(6, 12, 28, 0.82)";
         ctx.fill();
         ctx.strokeStyle = "rgba(62, 245, 197, 0.42)";
         ctx.lineWidth = 1;
@@ -2670,7 +2717,6 @@
         ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
         ctx.fillStyle = "#3ef5c5";
         ctx.fillText(tip, CONFIG.logicalWidth * 0.5, gy + gh * 0.5);
-        ctx.restore();
       }
       ctx.restore();
     }
