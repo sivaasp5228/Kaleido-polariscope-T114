@@ -316,10 +316,15 @@
       this.currentState = GAME_STATES.MAIN_MENU;
       this.previousState = null;
       this.uiButtons = [];
+      this.menuFocusIndex = 0;
+      this.showControlsModal = false;
+      this.buttonHoverMap = new Map();
+      this.audioCtx = null;
 
       this.state = {
         elapsed: 0,
         fps: 60,
+        soundEnabled: true,
         levelIndex: 0,
         unlockedLevel: 0,
         bestScore: 0,
@@ -385,6 +390,8 @@
         [GAME_STATES.MAIN_MENU]: {
           enter: () => {
             this.state.pulseFlash = 0.25;
+            this.showControlsModal = false;
+            this.menuFocusIndex = 0;
             this._spawnRipple(0, 0, CONFIG.palette.cyan, CONFIG.apertureRadius * 0.9);
           },
           update: (dt, presses) => this._updateMenu(dt, presses),
@@ -588,6 +595,41 @@
     }
 
     /* -----------------------------------------------------------------------
+     * Lightweight Web Audio Synthesizer (no external audio files)
+     * ----------------------------------------------------------------------- */
+    _playTone(freq, duration = 0.09, type = "sine", volume = 0.045) {
+      if (!this.state.soundEnabled) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!this.audioCtx) this.audioCtx = new AudioCtx();
+        if (this.audioCtx.state === "suspended") {
+          this.audioCtx.resume().catch(() => {});
+        }
+        const now = this.audioCtx.currentTime;
+        const osc = this.audioCtx.createOscillator();
+        const gain = this.audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(volume, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+        osc.connect(gain);
+        gain.connect(this.audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + duration);
+      } catch (_err) {
+        // Ignore audio errors in restricted environments
+      }
+    }
+
+    _toggleSound() {
+      this.state.soundEnabled = !this.state.soundEnabled;
+      if (this.state.soundEnabled) {
+        this._playTone(587.33, 0.12, "triangle", 0.05);
+      }
+    }
+
+    /* -----------------------------------------------------------------------
      * Reusable Effects & Gameplay Helpers
      * ----------------------------------------------------------------------- */
     _spawnRipple(x, y, color, maxRadius) {
@@ -649,6 +691,7 @@
       const py = this.input.pointer.y;
       for (const btn of this.uiButtons) {
         if (!btn.disabled && pointInRect(px, py, btn)) {
+          this._playTone(523.25, 0.08, "triangle", 0.045);
           btn.onClick();
           return true;
         }
@@ -692,6 +735,17 @@
     /* -----------------------------------------------------------------------
      * Per-State Update Functions
      * ----------------------------------------------------------------------- */
+    _getMainMenuActions() {
+      return [
+        () => this.transitionTo(GAME_STATES.PLAYING),
+        () => this.transitionTo(GAME_STATES.LEVEL_SELECT),
+        () => {
+          this.showControlsModal = !this.showControlsModal;
+        },
+        () => this._toggleSound(),
+      ];
+    }
+
     _updateMenu(dt, presses) {
       this.state.polarizerAngle = normalizeAngle(
         this.state.polarizerAngle + dt * 0.22
@@ -700,13 +754,44 @@
       this.input.consumeWheel();
 
       if (this._handleButtonClicks(presses)) return;
+
+      const actions = this._getMainMenuActions();
       for (const code of presses) {
+        if (this.showControlsModal) {
+          if (code === "Escape" || code === "Enter" || code === "Space" || code === "KeyC") {
+            this.showControlsModal = false;
+            this._playTone(392, 0.07, "sine", 0.04);
+          }
+          return;
+        }
+        if (code === "ArrowDown" || code === "KeyS" || code === "Tab") {
+          this.menuFocusIndex = (this.menuFocusIndex + 1) % actions.length;
+          this._playTone(440, 0.045, "sine", 0.03);
+          return;
+        }
+        if (code === "ArrowUp" || code === "KeyW") {
+          this.menuFocusIndex =
+            (this.menuFocusIndex - 1 + actions.length) % actions.length;
+          this._playTone(440, 0.045, "sine", 0.03);
+          return;
+        }
         if (code === "Enter" || code === "Space") {
-          this.transitionTo(GAME_STATES.PLAYING);
+          this._playTone(523.25, 0.08, "triangle", 0.045);
+          actions[this.menuFocusIndex]();
           return;
         }
         if (code === "KeyL") {
+          this._playTone(523.25, 0.08, "triangle", 0.045);
           this.transitionTo(GAME_STATES.LEVEL_SELECT);
+          return;
+        }
+        if (code === "KeyC") {
+          this.showControlsModal = true;
+          this._playTone(493.88, 0.07, "sine", 0.04);
+          return;
+        }
+        if (code === "KeyM") {
+          this._toggleSound();
           return;
         }
       }
@@ -946,29 +1031,58 @@
       const rect = { x, y, w, h, onClick, disabled: Boolean(options.disabled) };
       this.uiButtons.push(rect);
 
-      const hovered =
+      const pointerHovered =
         !rect.disabled &&
         this.input.pointer.inside &&
         pointInRect(this.input.pointer.x, this.input.pointer.y, rect);
 
-      roundRectPath(ctx, x, y, w, h, 8);
+      if (pointerHovered && typeof options.focusIndex === "number") {
+        this.menuFocusIndex = options.focusIndex;
+      }
+
+      const active =
+        pointerHovered ||
+        (!rect.disabled && Boolean(options.focused));
+
+      const key = options.id || label;
+      const prev = this.buttonHoverMap.get(key) || 0;
+      const target = active ? 1 : 0;
+      const t = prev + (target - prev) * 0.22;
+      this.buttonHoverMap.set(key, t);
+
+      const liftY = -2.2 * t;
+      const scaleX = 1 + 0.025 * t;
+      const drawW = w * scaleX;
+      const drawX = x - (drawW - w) * 0.5;
+      const drawY = y + liftY;
+
+      ctx.save();
+      if (t > 0.05 && !rect.disabled) {
+        ctx.shadowColor = options.accent
+          ? "rgba(244, 210, 132, 0.35)"
+          : "rgba(56, 232, 255, 0.28)";
+        ctx.shadowBlur = 14 * t;
+      }
+
+      roundRectPath(ctx, drawX, drawY, drawW, h, 9);
       ctx.fillStyle = rect.disabled
         ? "rgba(18, 22, 34, 0.65)"
-        : hovered
+        : t > 0.15
         ? CONFIG.palette.buttonHover
         : options.accent
-        ? "rgba(216, 178, 100, 0.2)"
+        ? "rgba(216, 178, 100, 0.22)"
         : CONFIG.palette.buttonIdle;
       ctx.fill();
 
+      ctx.shadowBlur = 0;
       ctx.strokeStyle = rect.disabled
         ? "rgba(238, 244, 255, 0.16)"
-        : hovered
+        : t > 0.2
         ? CONFIG.palette.amber
         : options.accent
         ? CONFIG.palette.brass
         : CONFIG.palette.panelBorder;
-      ctx.lineWidth = hovered ? 2.2 : 1.5;
+      ctx.lineWidth = 1.5 + t * 0.9;
       ctx.stroke();
 
       ctx.textAlign = "center";
@@ -976,10 +1090,11 @@
       ctx.font = options.font || "600 15px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = rect.disabled
         ? "rgba(238, 244, 255, 0.32)"
-        : hovered || options.accent
+        : t > 0.2 || options.accent
         ? CONFIG.palette.amber
         : CONFIG.palette.white;
-      ctx.fillText(label, x + w * 0.5, y + h * 0.5);
+      ctx.fillText(label, drawX + drawW * 0.5, drawY + h * 0.5);
+      ctx.restore();
     }
 
     _drawPanel(ctx, x, y, w, h) {
@@ -1440,47 +1555,170 @@
       const cx = CONFIG.logicalWidth * 0.5;
       const cy = CONFIG.logicalHeight * 0.5;
 
-      this._drawPanel(ctx, cx - 260, cy - 150, 520, 300);
+      this._drawPanel(ctx, cx - 280, cy - 205, 560, 410);
 
       ctx.save();
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.font = "700 32px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = CONFIG.palette.brass;
-      ctx.fillText(CONFIG.title, cx, cy - 82);
 
+      // Title
+      ctx.font = "700 34px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.brass;
+      ctx.fillText(CONFIG.title, cx, cy - 140);
+
+      // Subtitle
       ctx.font = "500 14px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.cyan;
+      ctx.fillText(
+        "Optical Symmetry & Harmonic Alignment Puzzle",
+        cx,
+        cy - 104
+      );
+
+      // Divider rule
+      ctx.strokeStyle = "rgba(216, 178, 100, 0.28)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx - 180, cy - 80);
+      ctx.lineTo(cx + 180, cy - 80);
+      ctx.stroke();
+
+      // Compact progress readout
+      ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = CONFIG.palette.muted;
       ctx.fillText(
-        "Align the polarizer axis with the harmonic target before time expires.",
+        `BEST SCORE: ${this.state.bestScore}   ·   LEVELS UNLOCKED: ${this.state.unlockedLevel + 1}/${LEVELS.length}`,
         cx,
-        cy - 44
+        cy - 58
       );
+      ctx.restore();
+
+      const soundLabel = `SOUND: ${this.state.soundEnabled ? "ON" : "OFF"} (M)`;
+      const actions = this._getMainMenuActions();
+
+      this._drawButton(
+        ctx,
+        cx - 150,
+        cy - 30,
+        300,
+        46,
+        "PLAY (Enter)",
+        actions[0],
+        {
+          id: "menu_play",
+          accent: true,
+          focused: this.menuFocusIndex === 0 && !this.showControlsModal,
+          focusIndex: 0,
+        }
+      );
+      this._drawButton(
+        ctx,
+        cx - 150,
+        cy + 26,
+        300,
+        42,
+        "LEVEL SELECTION (L)",
+        actions[1],
+        {
+          id: "menu_levels",
+          focused: this.menuFocusIndex === 1 && !this.showControlsModal,
+          focusIndex: 1,
+        }
+      );
+      this._drawButton(
+        ctx,
+        cx - 150,
+        cy + 78,
+        300,
+        42,
+        "CONTROLS (C)",
+        actions[2],
+        {
+          id: "menu_controls",
+          focused: this.menuFocusIndex === 2 && !this.showControlsModal,
+          focusIndex: 2,
+        }
+      );
+      this._drawButton(
+        ctx,
+        cx - 150,
+        cy + 130,
+        300,
+        42,
+        soundLabel,
+        actions[3],
+        {
+          id: "menu_sound",
+          focused: this.menuFocusIndex === 3 && !this.showControlsModal,
+          focusIndex: 3,
+        }
+      );
+
+      // Keyboard navigation hint
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.font = "500 11px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "rgba(238, 244, 255, 0.45)";
       ctx.fillText(
-        `Best Score: ${this.state.bestScore}   ·   Levels Unlocked: ${this.state.unlockedLevel + 1}/${LEVELS.length}`,
+        "Use ↑/↓ or Mouse to navigate  ·  Enter/Click to select",
         cx,
-        cy - 18
+        cy + 194
       );
+      ctx.restore();
+
+      if (this.showControlsModal) {
+        this._renderControlsModal(ctx, cx, cy);
+      }
+    }
+
+    _renderControlsModal(ctx, cx, cy) {
+      ctx.save();
+      ctx.fillStyle = "rgba(4, 7, 18, 0.65)";
+      ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+      ctx.restore();
+
+      this._drawPanel(ctx, cx - 250, cy - 165, 500, 330);
+
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "700 22px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.brass;
+      ctx.fillText("CONTROLS", cx, cy - 122);
+
+      const rows = [
+        ["Q / E or Mouse Wheel", "Rotate polarizer axis (Shift: fine)"],
+        ["WASD / Arrows or Drag", "Shift emitter aperture position"],
+        ["1 / 2 / 3 / 4", "Switch mirror symmetry (6–12 fold)"],
+        ["Space", "Emit optical pulse / capture lock"],
+        ["P / Esc", "Pause or resume gameplay"],
+        ["R", "Restart current level"],
+      ];
+
+      ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
+      rows.forEach((row, i) => {
+        const y = cy - 72 + i * 30;
+        ctx.textAlign = "left";
+        ctx.fillStyle = CONFIG.palette.cyan;
+        ctx.fillText(row[0], cx - 210, y);
+        ctx.textAlign = "right";
+        ctx.fillStyle = CONFIG.palette.white;
+        ctx.fillText(row[1], cx + 210, y);
+      });
       ctx.restore();
 
       this._drawButton(
         ctx,
-        cx - 140,
-        cy + 16,
-        280,
-        46,
-        "PLAY (Enter)",
-        () => this.transitionTo(GAME_STATES.PLAYING),
-        { accent: true }
-      );
-      this._drawButton(
-        ctx,
-        cx - 140,
-        cy + 74,
-        280,
-        44,
-        "LEVEL SELECT (L)",
-        () => this.transitionTo(GAME_STATES.LEVEL_SELECT)
+        cx - 100,
+        cy + 106,
+        200,
+        40,
+        "CLOSE (Esc)",
+        () => {
+          this.showControlsModal = false;
+        },
+        { id: "controls_close", accent: true }
       );
     }
 
