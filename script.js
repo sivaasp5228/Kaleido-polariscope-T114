@@ -180,6 +180,7 @@
         screenX: 0,
         screenY: 0,
         active: false,
+        moved: false,
         down: false,
         inside: false,
       };
@@ -243,6 +244,12 @@
       return d;
     }
 
+    consumePointerMoved() {
+      const m = this.pointer.moved;
+      this.pointer.moved = false;
+      return m;
+    }
+
     _updatePointerCoords(event) {
       const rect = this.canvas.getBoundingClientRect();
       this.pointer.screenX = event.clientX - rect.left;
@@ -252,6 +259,7 @@
       this.pointer.y =
         (this.pointer.screenY - this.transform.offsetY) / this.transform.scale;
       this.pointer.active = true;
+      this.pointer.moved = true;
       this.pointer.inside = true;
     }
 
@@ -1119,6 +1127,9 @@
                 this.state.levelScore += 50;
                 this.state.totalScore += 50;
                 this.state.stealthExposure = Math.max(0, this.state.stealthExposure - 0.12);
+                for (const ax of this.gameplayObjects.symmetryAxes) {
+                  ax.danger = Math.max(0, ax.danger - 0.22);
+                }
                 this._spawnRipple(b.x, b.y, "#3ef5c5", 64);
                 this._playTone(783.99, 0.14, "triangle", 0.05);
               } else {
@@ -1193,12 +1204,20 @@
       if (this.input.isDown("KeyW") || this.input.isDown("ArrowUp")) moveY -= 1;
       if (this.input.isDown("KeyS") || this.input.isDown("ArrowDown")) moveY += 1;
 
+      const pointerMoved = this.input.consumePointerMoved();
+
       if (moveX !== 0 || moveY !== 0) {
         const len = Math.hypot(moveX, moveY);
         this.state.emitterX += (moveX / len) * CONFIG.emitterSpeed * dt;
         this.state.emitterY += (moveY / len) * CONFIG.emitterSpeed * dt;
-      } else if (this.input.pointer.inside && this.input.pointer.active) {
-        // Mouse movement smoothly guides the central symmetry-shard angle
+      } else if (
+        this.input.pointer.inside &&
+        (pointerMoved || this.input.pointer.down) &&
+        !this.input.isDown("KeyQ") &&
+        !this.input.isDown("KeyE") &&
+        wheel === 0
+      ) {
+        // Only follow mouse when it is actively moved or dragged so Q/E and wheel never snap back
         const cx = CONFIG.logicalWidth * 0.5;
         const cy = CONFIG.logicalHeight * 0.5;
         const dx = this.input.pointer.x - cx;
@@ -1457,13 +1476,25 @@
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, width, height);
 
+      // Subtle optical tremor when stage danger approaches overwhelm threshold
+      let shakeX = 0;
+      let shakeY = 0;
+      if (
+        this.currentState === GAME_STATES.PLAYING &&
+        this.state.stealthExposure > 0.72
+      ) {
+        const amp = ((this.state.stealthExposure - 0.72) / 0.28) * 2.4;
+        shakeX = Math.sin(this.state.elapsed * 47) * amp;
+        shakeY = Math.cos(this.state.elapsed * 53) * amp;
+      }
+
       ctx.setTransform(
         dpr * scale,
         0,
         0,
         dpr * scale,
-        dpr * offsetX,
-        dpr * offsetY
+        dpr * (offsetX + shakeX * scale),
+        dpr * (offsetY + shakeY * scale)
       );
 
       const cx = CONFIG.logicalWidth * 0.5;
@@ -2501,8 +2532,17 @@
         this.gameplayObjects && this.gameplayObjects.bridges
           ? this.gameplayObjects.bridges.length
           : 4;
+      const critAxes =
+        this.gameplayObjects && this.gameplayObjects.symmetryAxes
+          ? this.gameplayObjects.symmetryAxes.filter((a) => a.status === "critical").length
+          : 0;
+      const totalAxes =
+        this.gameplayObjects && this.gameplayObjects.symmetryAxes
+          ? this.gameplayObjects.symmetryAxes.length
+          : symmetryCount;
+      const axisSuffix = critAxes > 0 ? `   |   CRIT AXES ${critAxes}/${totalAxes}` : "";
       ctx.fillText(
-        `SCORE ${totalScore}   |   HARMONICS ${harmonicsCaptured}/${level.requiredHarmonics}   |   SCANNED ${scannedCount}/${totalBridges}   |   ${symmetryCount}-FOLD`,
+        `SCORE ${totalScore}   |   HARMONICS ${harmonicsCaptured}/${level.requiredHarmonics}   |   SCANNED ${scannedCount}/${totalBridges}   |   ${symmetryCount}-FOLD${axisSuffix}`,
         28,
         50
       );
