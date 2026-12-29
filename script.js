@@ -556,10 +556,10 @@
           pulse: 0,
         },
         bridges: [
-          { x: -162, y: 84, width: 108, height: 14, rotation: -0.22, alpha: 0.42, stress: 0 },
-          { x: 162, y: 84, width: 108, height: 14, rotation: 0.22, alpha: 0.42, stress: 0 },
-          { x: -128, y: -116, width: 92, height: 10, rotation: 0.62, alpha: 0.3, stress: 0 },
-          { x: 128, y: -116, width: 92, height: 10, rotation: -0.62, alpha: 0.3, stress: 0 },
+          { x: -162, y: 84, width: 108, height: 14, rotation: -0.22, hiddenAngle: 0.42, reveal: 0, alpha: 0.42, stress: 0 },
+          { x: 162, y: 84, width: 108, height: 14, rotation: 0.22, hiddenAngle: 1.18, reveal: 0, alpha: 0.42, stress: 0 },
+          { x: -128, y: -116, width: 92, height: 10, rotation: 0.62, hiddenAngle: 2.05, reveal: 0, alpha: 0.34, stress: 0 },
+          { x: 128, y: -116, width: 92, height: 10, rotation: -0.62, hiddenAngle: 2.72, reveal: 0, alpha: 0.34, stress: 0 },
         ],
         symmetryAxes: [],
         stressLines: Array.from({ length: 8 }, (_, i) => ({
@@ -617,10 +617,20 @@
       objs.payload.stress = structuralStress;
       objs.payload.pulse = 0.5 + 0.5 * Math.sin(this.state.elapsed * (3 + structuralStress * 6));
 
-      // 4. Transparent Glass Bridge Structures
+      // 4. Transparent Glass Bridge Structures & hidden stress-line revelation
+      let revealedCount = 0;
       for (const b of objs.bridges) {
         b.stress = structuralStress;
+        const scanAlign = malusIntensity(this.state.polarizerAngle, b.hiddenAngle);
+        if (scanAlign >= 0.86) {
+          b.reveal = Math.min(1, b.reveal + dt * 1.8);
+        } else {
+          // Retain faint memory of revealed stress lines after scanning
+          b.reveal = Math.max(scanAlign * 0.25, b.reveal - dt * 0.14);
+        }
+        if (b.reveal >= 0.72) revealedCount += 1;
       }
+      objs.revealedBridges = revealedCount;
 
       // 5. Multiple Symmetry Axes
       objs.symmetryAxes.length = 0;
@@ -1028,23 +1038,27 @@
         const len = Math.hypot(moveX, moveY);
         this.state.emitterX += (moveX / len) * CONFIG.emitterSpeed * dt;
         this.state.emitterY += (moveY / len) * CONFIG.emitterSpeed * dt;
-      } else if (this.input.pointer.down && this.input.pointer.inside) {
+      } else if (this.input.pointer.inside && this.input.pointer.active) {
+        // Mouse movement smoothly guides the central symmetry-shard angle
         const cx = CONFIG.logicalWidth * 0.5;
         const cy = CONFIG.logicalHeight * 0.5;
         const dx = this.input.pointer.x - cx;
         const dy = this.input.pointer.y - cy;
-        this.state.emitterX +=
-          (dx * 0.65 - this.state.emitterX) * Math.min(1, dt * 10);
-        this.state.emitterY +=
-          (dy * 0.65 - this.state.emitterY) * Math.min(1, dt * 10);
         const pointerAngle = Math.atan2(dy, dx);
         const delta = shortestAngleDelta(
           this.state.polarizerAngle,
           pointerAngle
         );
+        const aimSpeed = fine ? 3.2 : 9.5;
         this.state.polarizerAngle = normalizeAngle(
-          this.state.polarizerAngle + delta * Math.min(1, dt * 8)
+          this.state.polarizerAngle + delta * Math.min(1, dt * aimSpeed)
         );
+        if (this.input.pointer.down) {
+          this.state.emitterX +=
+            (dx * 0.65 - this.state.emitterX) * Math.min(1, dt * 10);
+          this.state.emitterY +=
+            (dy * 0.65 - this.state.emitterY) * Math.min(1, dt * 10);
+        }
       }
 
       const offsetDist = Math.hypot(this.state.emitterX, this.state.emitterY);
@@ -1624,6 +1638,28 @@
         ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
         ctx.lineWidth = 1;
         ctx.stroke();
+
+        // Revealed hidden internal stress lines (shown when scanned by shard)
+        if (b.reveal > 0.08) {
+          ctx.save();
+          ctx.strokeStyle =
+            b.reveal >= 0.72
+              ? `rgba(244, 210, 132, ${(b.reveal * 0.92).toFixed(3)})`
+              : `rgba(56, 232, 255, ${(b.reveal * 0.85).toFixed(3)})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          const segs = 4;
+          for (let s = 0; s < segs; s++) {
+            const x0 = -b.width * 0.42 + (s / segs) * (b.width * 0.84);
+            const x1 = x0 + b.width * 0.16;
+            const y0 = s % 2 === 0 ? -b.height * 0.35 : b.height * 0.35;
+            const y1 = -y0;
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
         ctx.restore();
       }
 
@@ -1632,6 +1668,29 @@
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(p.rotation);
+
+      // Optical scanning cone beams (dual opposing polariscope sweep)
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const scanHalf = 0.28;
+      const scanRadius = objs.apertureRadius - 6;
+      for (const dir of [0, Math.PI]) {
+        ctx.save();
+        ctx.rotate(dir);
+        const scanGrad = ctx.createRadialGradient(0, 0, 18, 0, 0, scanRadius);
+        scanGrad.addColorStop(0, "rgba(56, 232, 255, 0.32)");
+        scanGrad.addColorStop(0.55, "rgba(154, 107, 255, 0.14)");
+        scanGrad.addColorStop(1, "rgba(56, 232, 255, 0)");
+        ctx.fillStyle = scanGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, scanRadius, -scanHalf, scanHalf);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+
       const shardStep = TWO_PI / p.shardCount;
       for (let i = 0; i < p.shardCount; i++) {
         ctx.save();
@@ -2115,8 +2174,16 @@
 
       ctx.font = "500 13px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = CONFIG.palette.muted;
+      const scannedCount =
+        this.gameplayObjects && typeof this.gameplayObjects.revealedBridges === "number"
+          ? this.gameplayObjects.revealedBridges
+          : 0;
+      const totalBridges =
+        this.gameplayObjects && this.gameplayObjects.bridges
+          ? this.gameplayObjects.bridges.length
+          : 4;
       ctx.fillText(
-        `SCORE ${totalScore}   |   HARMONICS ${harmonicsCaptured}/${level.requiredHarmonics}   |   ${symmetryCount}-FOLD`,
+        `SCORE ${totalScore}   |   HARMONICS ${harmonicsCaptured}/${level.requiredHarmonics}   |   SCANNED ${scannedCount}/${totalBridges}   |   ${symmetryCount}-FOLD`,
         28,
         50
       );
