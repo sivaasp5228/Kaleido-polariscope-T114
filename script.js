@@ -24,11 +24,12 @@
       name: "Prism Dawn",
       symmetryIndex: 0, // 6-fold
       requiredHarmonics: 3,
-      timeLimit: 45,
-      lockThreshold: 0.94,
-      lockHoldSeconds: 0.7,
+      timeLimit: 60,
+      lockThreshold: 0.93,
+      lockHoldSeconds: 0.65,
       targetDriftSpeed: 0,
       hueShift: 0,
+      guided: true,
     },
     {
       id: 2,
@@ -76,7 +77,7 @@
     fineRotateScale: 0.32,
     emitterSpeed: 280,
     emitterMaxOffset: 135,
-    wheelRotateStep: 0.055,
+    wheelRotateStep: 0.12,
     symmetryOptions: [6, 8, 10, 12],
     palette: {
       bgOuter: "#040712",
@@ -206,7 +207,7 @@
       this.canvas.addEventListener("pointerdown", this._onPointerDown);
       window.addEventListener("pointerup", this._onPointerUp);
       this.canvas.addEventListener("pointerleave", this._onPointerLeave);
-      this.canvas.addEventListener("wheel", this._onWheel, { passive: false });
+      window.addEventListener("wheel", this._onWheel, { passive: false });
     }
 
     detach() {
@@ -218,7 +219,7 @@
       this.canvas.removeEventListener("pointerdown", this._onPointerDown);
       window.removeEventListener("pointerup", this._onPointerUp);
       this.canvas.removeEventListener("pointerleave", this._onPointerLeave);
-      this.canvas.removeEventListener("wheel", this._onWheel);
+      window.removeEventListener("wheel", this._onWheel);
     }
 
     setViewportTransform(scale, offsetX, offsetY) {
@@ -506,6 +507,9 @@
       this.state.stealthExposure = 0;
       this.state.pulseFlash = 0.4;
       this.state.ripples.length = 0;
+      if (this.gameplayObjects) {
+        this.gameplayObjects = this._createGameplayObjects(level);
+      }
       this._spawnRipple(0, 0, CONFIG.palette.cyan, CONFIG.apertureRadius * 0.9);
     }
 
@@ -546,8 +550,20 @@
       return motes;
     }
 
-    _createGameplayObjects() {
+    _createGameplayObjects(level = LEVELS[0]) {
       const R = CONFIG.apertureRadius;
+      const isStarter = Boolean(level && level.guided);
+      const bridges = isStarter
+        ? [
+            { x: -162, y: 84, width: 112, height: 16, rotation: -0.22, hiddenAngle: 0.42, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.46, stress: 0 },
+            { x: 162, y: 84, width: 112, height: 16, rotation: 0.22, hiddenAngle: 1.18, safe: false, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.46, stress: 0 },
+          ]
+        : [
+            { x: -162, y: 84, width: 108, height: 16, rotation: -0.22, hiddenAngle: 0.42, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.42, stress: 0 },
+            { x: 162, y: 84, width: 108, height: 16, rotation: 0.22, hiddenAngle: 1.18, safe: false, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.42, stress: 0 },
+            { x: -128, y: -116, width: 92, height: 14, rotation: 0.62, hiddenAngle: 2.05, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.34, stress: 0 },
+            { x: 128, y: -116, width: 92, height: 14, rotation: -0.62, hiddenAngle: 2.72, safe: false, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.34, stress: 0 },
+          ];
       return {
         polariscope: {
           x: 0,
@@ -565,7 +581,7 @@
           height: 12,
           rotation: 0,
           angularVelocity: 0,
-          maxTilt: 0.28,
+          maxTilt: isStarter ? 0.2 : 0.28,
           stress: 0,
           stabilityLevel: "safe",
         },
@@ -577,20 +593,16 @@
           rotation: 0,
           slideOffset: 0,
           velocity: 0,
-          gravity: 260,
+          gravity: isStarter ? 175 : 260,
           damping: 2.6,
-          safeTiltLimit: 0.12,
+          safeTiltLimit: isStarter ? 0.16 : 0.12,
           maxOffset: 108,
           stability: 1,
           stress: 0,
           pulse: 0,
         },
-        bridges: [
-          { x: -162, y: 84, width: 108, height: 16, rotation: -0.22, hiddenAngle: 0.42, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.42, stress: 0 },
-          { x: 162, y: 84, width: 108, height: 16, rotation: 0.22, hiddenAngle: 1.18, safe: false, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.42, stress: 0 },
-          { x: -128, y: -116, width: 92, height: 14, rotation: 0.62, hiddenAngle: 2.05, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.34, stress: 0 },
-          { x: 128, y: -116, width: 92, height: 14, rotation: -0.62, hiddenAngle: 2.72, safe: false, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.34, stress: 0 },
-        ],
+        bridges,
+        revealedBridges: 0,
         symmetryAxes: [],
         stressLines: Array.from({ length: 8 }, (_, i) => ({
           angle: (i / 8) * TWO_PI,
@@ -607,6 +619,7 @@
       const objs = this.gameplayObjects;
       if (!objs) return;
 
+      const level = this._getCurrentLevel();
       const intensity = this.state.intensity;
       const symCount = this.state.symmetryCount;
       const emitterNormX = clamp(
@@ -1211,13 +1224,13 @@
         this.state.emitterX += (moveX / len) * CONFIG.emitterSpeed * dt;
         this.state.emitterY += (moveY / len) * CONFIG.emitterSpeed * dt;
       } else if (
+        this.input.pointer.down &&
         this.input.pointer.inside &&
-        (pointerMoved || this.input.pointer.down) &&
         !this.input.isDown("KeyQ") &&
         !this.input.isDown("KeyE") &&
         wheel === 0
       ) {
-        // Only follow mouse when it is actively moved or dragged so Q/E and wheel never snap back
+        // Dragging smoothly rotates the polariscope wheel and guides the emitter
         const cx = CONFIG.logicalWidth * 0.5;
         const cy = CONFIG.logicalHeight * 0.5;
         const dx = this.input.pointer.x - cx;
@@ -1227,16 +1240,14 @@
           this.state.polarizerAngle,
           pointerAngle
         );
-        const aimSpeed = fine ? 3.2 : 9.5;
+        const aimSpeed = fine ? 4.0 : 12.0;
         this.state.polarizerAngle = normalizeAngle(
           this.state.polarizerAngle + delta * Math.min(1, dt * aimSpeed)
         );
-        if (this.input.pointer.down) {
-          this.state.emitterX +=
-            (dx * 0.65 - this.state.emitterX) * Math.min(1, dt * 10);
-          this.state.emitterY +=
-            (dy * 0.65 - this.state.emitterY) * Math.min(1, dt * 10);
-        }
+        this.state.emitterX +=
+          (dx * 0.65 - this.state.emitterX) * Math.min(1, dt * 10);
+        this.state.emitterY +=
+          (dy * 0.65 - this.state.emitterY) * Math.min(1, dt * 10);
       }
 
       const offsetDist = Math.hypot(this.state.emitterX, this.state.emitterY);
@@ -2614,6 +2625,42 @@
         CONFIG.logicalWidth * 0.5,
         CONFIG.logicalHeight - 20
       );
+
+      // Level 1 guided contextual instruction banner
+      if (level.guided && this.gameplayObjects) {
+        const revealed = this.gameplayObjects.revealedBridges || 0;
+        const verifiedSafe = this.gameplayObjects.bridges.some(
+          (b) => b.status === "verified"
+        );
+        let tip =
+          "GUIDE 1/3 · Rotate with Q/E, Mouse Wheel, or Drag to scan a transparent bridge";
+        if (revealed > 0 && !verifiedSafe) {
+          tip =
+            "GUIDE 2/3 · Click the glowing SAFE bridge to verify it (+50 pts) & calm the axes";
+        } else if (verifiedSafe) {
+          tip =
+            "GUIDE 3/3 · Align the cyan axis with the dashed gold target & hold (or press Space)";
+        }
+
+        ctx.save();
+        const gw = 610;
+        const gh = 26;
+        const gx = CONFIG.logicalWidth * 0.5 - gw * 0.5;
+        const gy = 62;
+        roundRectPath(ctx, gx, gy, gw, gh, 6);
+        ctx.fillStyle = "rgba(6, 12, 28, 0.78)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(62, 245, 197, 0.42)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillStyle = "#3ef5c5";
+        ctx.fillText(tip, CONFIG.logicalWidth * 0.5, gy + gh * 0.5);
+        ctx.restore();
+      }
       ctx.restore();
     }
 
