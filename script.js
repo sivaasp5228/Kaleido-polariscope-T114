@@ -43,28 +43,6 @@
       hueShift: 45,
       advanced: true,
     },
-    {
-      id: 3,
-      name: "Vernier Drift",
-      symmetryIndex: 2, // 10-fold
-      requiredHarmonics: 5,
-      timeLimit: 55,
-      lockThreshold: 0.965,
-      lockHoldSeconds: 0.8,
-      targetDriftSpeed: 0.16,
-      hueShift: 110,
-    },
-    {
-      id: 4,
-      name: "Harmonic Eclipse",
-      symmetryIndex: 3, // 12-fold
-      requiredHarmonics: 6,
-      timeLimit: 60,
-      lockThreshold: 0.975,
-      lockHoldSeconds: 0.85,
-      targetDriftSpeed: 0.24,
-      hueShift: 185,
-    },
   ]);
 
   const CONFIG = Object.freeze({
@@ -1158,8 +1136,6 @@
         }
         if (code === "Digit1") this._selectAndPlayLevel(0);
         else if (code === "Digit2") this._selectAndPlayLevel(1);
-        else if (code === "Digit3") this._selectAndPlayLevel(2);
-        else if (code === "Digit4") this._selectAndPlayLevel(3);
       }
     }
 
@@ -2524,28 +2500,25 @@
       const cx = CONFIG.logicalWidth * 0.5;
       const cy = CONFIG.logicalHeight * 0.5;
 
-      this._drawPanel(ctx, cx - 340, cy - 210, 680, 420);
+      this._drawPanel(ctx, cx - 340, cy - 165, 680, 330);
 
       ctx.save();
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.font = "700 28px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = CONFIG.palette.brass;
-      ctx.fillText("LEVEL SELECTION", cx, cy - 160);
+      ctx.fillText("LEVEL SELECTION", cx, cy - 114);
       ctx.restore();
 
       const cardW = 290;
-      const cardH = 104;
-      const gapX = 24;
-      const gapY = 20;
+      const cardH = 120;
+      const gapX = 28;
       const startX = cx - cardW - gapX * 0.5;
-      const startY = cy - 115;
+      const startY = cy - 62;
 
       LEVELS.forEach((level, idx) => {
-        const col = idx % 2;
-        const row = Math.floor(idx / 2);
-        const x = startX + col * (cardW + gapX);
-        const y = startY + row * (cardH + gapY);
+        const x = startX + idx * (cardW + gapX);
+        const y = startY;
         const locked = idx > this.state.unlockedLevel;
         const fold = CONFIG.symmetryOptions[level.symmetryIndex];
 
@@ -2560,9 +2533,10 @@
             : `${level.id}. ${level.name}`,
           () => this._selectAndPlayLevel(idx),
           {
+            id: `level_card_${level.id}`,
             disabled: locked,
             accent: idx === this.state.levelIndex && !locked,
-            font: "700 16px 'Segoe UI', system-ui, sans-serif",
+            font: "700 17px 'Segoe UI', system-ui, sans-serif",
           }
         );
 
@@ -2576,7 +2550,7 @@
         ctx.fillText(
           `${fold}-Fold  ·  ${level.requiredHarmonics} Harmonics  ·  ${level.timeLimit}s`,
           x + cardW * 0.5,
-          y + cardH - 12
+          y + cardH - 16
         );
         ctx.restore();
       });
@@ -2584,7 +2558,7 @@
       this._drawButton(
         ctx,
         cx - 110,
-        cy + 146,
+        cy + 92,
         220,
         42,
         "BACK TO MENU (Esc)",
