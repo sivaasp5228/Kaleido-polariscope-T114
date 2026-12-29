@@ -1,0 +1,48 @@
+:root {
+  --bg-deep: #05070d;
+  --bg-radial: #0e1424;
+  --ink-primary: #eef4ff;
+  --accent-gold: #f4c96b;
+  --accent-cyan: #57e2e5;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-deep);
+  background-image: radial-gradient(circle at 50% 50%, var(--bg-radial) 0%, var(--bg-deep) 78%);
+  color: var(--ink-primary);
+  font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+#game-root {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  outline: none;
+}
