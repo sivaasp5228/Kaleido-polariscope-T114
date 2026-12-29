@@ -141,6 +141,16 @@
     );
   }
 
+  function pointInRotatedRect(px, py, rx, ry, rw, rh, angle) {
+    const dx = px - rx;
+    const dy = py - ry;
+    const cos = Math.cos(-angle);
+    const sin = Math.sin(-angle);
+    const localX = dx * cos - dy * sin;
+    const localY = dx * sin + dy * cos;
+    return Math.abs(localX) <= rw * 0.5 && Math.abs(localY) <= rh * 0.5;
+  }
+
   function roundRectPath(ctx, x, y, w, h, r) {
     const radius = Math.min(r, w * 0.5, h * 0.5);
     ctx.beginPath();
@@ -560,10 +570,10 @@
           pulse: 0,
         },
         bridges: [
-          { x: -162, y: 84, width: 108, height: 14, rotation: -0.22, hiddenAngle: 0.42, safe: true, reveal: 0, chimed: false, alpha: 0.42, stress: 0 },
-          { x: 162, y: 84, width: 108, height: 14, rotation: 0.22, hiddenAngle: 1.18, safe: false, reveal: 0, chimed: false, alpha: 0.42, stress: 0 },
-          { x: -128, y: -116, width: 92, height: 10, rotation: 0.62, hiddenAngle: 2.05, safe: true, reveal: 0, chimed: false, alpha: 0.34, stress: 0 },
-          { x: 128, y: -116, width: 92, height: 10, rotation: -0.62, hiddenAngle: 2.72, safe: false, reveal: 0, chimed: false, alpha: 0.34, stress: 0 },
+          { x: -162, y: 84, width: 108, height: 16, rotation: -0.22, hiddenAngle: 0.42, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.42, stress: 0 },
+          { x: 162, y: 84, width: 108, height: 16, rotation: 0.22, hiddenAngle: 1.18, safe: false, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.42, stress: 0 },
+          { x: -128, y: -116, width: 92, height: 14, rotation: 0.62, hiddenAngle: 2.05, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.34, stress: 0 },
+          { x: 128, y: -116, width: 92, height: 14, rotation: -0.62, hiddenAngle: 2.72, safe: false, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.34, stress: 0 },
         ],
         symmetryAxes: [],
         stressLines: Array.from({ length: 8 }, (_, i) => ({
@@ -622,9 +632,26 @@
       objs.payload.pulse = 0.5 + 0.5 * Math.sin(this.state.elapsed * (3 + structuralStress * 6));
 
       // 4. Transparent Glass Bridge Structures & progressive stress-line detection
+      const cx = CONFIG.logicalWidth * 0.5;
+      const cy = CONFIG.logicalHeight * 0.5;
+      const localPx = this.input.pointer.x - cx;
+      const localPy = this.input.pointer.y - cy;
+
       let revealedCount = 0;
       for (const b of objs.bridges) {
         b.stress = structuralStress;
+        b.hovered =
+          this.input.pointer.inside &&
+          pointInRotatedRect(localPx, localPy, b.x, b.y, b.width + 8, b.height + 10, b.rotation);
+
+        // Fragile bridges degrade slightly under sustained high stress
+        if (!b.safe && b.stress > 0.68 && b.status !== "cracked") {
+          b.integrity = Math.max(0, b.integrity - dt * 5.5);
+          if (b.integrity <= 0) {
+            b.status = "cracked";
+          }
+        }
+
         const scanAlign = malusIntensity(this.state.polarizerAngle, b.hiddenAngle);
         if (scanAlign >= 0.88) {
           b.reveal = Math.min(1, b.reveal + dt * 1.45);
@@ -632,12 +659,15 @@
             b.chimed = true;
             this._playTone(b.safe ? 698.46 : 523.25, 0.14, "sine", 0.045);
           }
-        } else {
-          // Stay invisible until illuminated; fade gently when beam leaves
+        } else if (b.status !== "verified") {
           b.reveal = Math.max(0, b.reveal - dt * 0.16);
           if (b.reveal < 0.3) b.chimed = false;
         }
-        if (b.reveal >= 0.72) revealedCount += 1;
+
+        if (b.status !== "verified" && b.status !== "cracked") {
+          b.status = b.reveal >= 0.72 ? "revealed" : "hidden";
+        }
+        if (b.reveal >= 0.72 || b.status === "verified") revealedCount += 1;
       }
       objs.revealedBridges = revealedCount;
 
@@ -981,6 +1011,37 @@
         else if (code === "KeyR") {
           this._initLevel(this.state.levelIndex);
           return;
+        } else if (code === "PointerDown" && this.gameplayObjects) {
+          const cx = CONFIG.logicalWidth * 0.5;
+          const cy = CONFIG.logicalHeight * 0.5;
+          const lpx = this.input.pointer.x - cx;
+          const lpy = this.input.pointer.y - cy;
+          for (const b of this.gameplayObjects.bridges) {
+            if (
+              b.reveal >= 0.72 &&
+              b.status !== "verified" &&
+              b.status !== "cracked" &&
+              pointInRotatedRect(lpx, lpy, b.x, b.y, b.width + 8, b.height + 10, b.rotation)
+            ) {
+              if (b.safe) {
+                b.status = "verified";
+                b.reveal = 1;
+                b.integrity = 100;
+                this.state.levelScore += 50;
+                this.state.totalScore += 50;
+                this.state.stealthExposure = Math.max(0, this.state.stealthExposure - 0.12);
+                this._spawnRipple(b.x, b.y, "#3ef5c5", 64);
+                this._playTone(783.99, 0.14, "triangle", 0.05);
+              } else {
+                b.integrity = Math.max(0, b.integrity - 22);
+                this.state.stealthExposure = Math.min(1, this.state.stealthExposure + 0.08);
+                this._spawnRipple(b.x, b.y, CONFIG.palette.danger, 64);
+                this._playTone(196, 0.16, "sawtooth", 0.04);
+                if (b.integrity <= 0) b.status = "cracked";
+              }
+              break;
+            }
+          }
         } else if (code === "Space") {
           this.state.pulseFlash = Math.max(this.state.pulseFlash, 0.55);
           this._spawnRipple(
@@ -1677,6 +1738,31 @@
         ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
         ctx.lineWidth = 1;
         ctx.stroke();
+
+        // Anchor node endpoints connecting rose-window nodes
+        for (const endX of [-b.width * 0.5, b.width * 0.5]) {
+          ctx.beginPath();
+          ctx.arc(endX, 0, 4, 0, TWO_PI);
+          ctx.fillStyle = b.status === "verified" ? "#3ef5c5" : CONFIG.palette.brass;
+          ctx.fill();
+        }
+
+        // Hover highlight & integrity bar when revealed
+        if (b.hovered && b.reveal >= 0.72 && b.status !== "cracked") {
+          ctx.strokeStyle = b.safe ? "#3ef5c5" : CONFIG.palette.amber;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(-b.width * 0.5 - 2, -b.height * 0.5 - 2, b.width + 4, b.height + 4);
+        }
+
+        if (b.reveal >= 0.72 || b.status === "verified") {
+          const intFrac = clamp(b.integrity / 100, 0, 1);
+          const barY = b.height * 0.5 + 3;
+          ctx.fillStyle = "rgba(7, 11, 24, 0.8)";
+          ctx.fillRect(-b.width * 0.35, barY, b.width * 0.7, 3);
+          ctx.fillStyle =
+            intFrac > 0.6 ? "#3ef5c5" : intFrac > 0.3 ? CONFIG.palette.amber : CONFIG.palette.danger;
+          ctx.fillRect(-b.width * 0.35, barY, b.width * 0.7 * intFrac, 3);
+        }
 
         // Progressive glowing hidden stress lines (only revealed on valid alignment)
         if (b.reveal > 0.02) {
