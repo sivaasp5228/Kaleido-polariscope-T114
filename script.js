@@ -343,6 +343,8 @@
         lockProgress: 0,
         harmonicsCaptured: 0,
         pulseFlash: 0,
+        alignmentZone: "partial",
+        stealthExposure: 0,
         ripples: [],
         crystals: [],
         motes: [],
@@ -482,6 +484,8 @@
       this.state.lockProgress = 0;
       this.state.harmonicsCaptured = 0;
       this.state.levelScore = 0;
+      this.state.alignmentZone = "partial";
+      this.state.stealthExposure = 0;
       this.state.pulseFlash = 0.4;
       this.state.ripples.length = 0;
       this._spawnRipple(0, 0, CONFIG.palette.cyan, CONFIG.apertureRadius * 0.9);
@@ -1073,6 +1077,36 @@
         this.state.targetAngle
       );
       this.state.intensity = intensity;
+
+      // Phase 7: Rotation-driven stealth alignment evaluation
+      const prevZone = this.state.alignmentZone;
+      if (intensity >= level.lockThreshold) {
+        this.state.alignmentZone = "aligned";
+        this.state.stealthExposure = Math.max(
+          0,
+          this.state.stealthExposure - dt * 0.28
+        );
+      } else if (intensity >= 0.42) {
+        this.state.alignmentZone = "partial";
+        this.state.stealthExposure = Math.max(
+          0,
+          this.state.stealthExposure - dt * 0.06
+        );
+      } else {
+        this.state.alignmentZone = "misaligned";
+        const dangerRate = 0.12 + (1 - intensity) * 0.16;
+        this.state.stealthExposure = Math.min(
+          1,
+          this.state.stealthExposure + dt * dangerRate
+        );
+        if (prevZone !== "misaligned") {
+          this._playTone(220, 0.12, "sawtooth", 0.03);
+        }
+        if (this.state.stealthExposure >= 1) {
+          this.transitionTo(GAME_STATES.GAME_OVER);
+          return;
+        }
+      }
 
       if (intensity >= level.lockThreshold) {
         this.state.lockProgress = clamp(
@@ -2203,6 +2237,48 @@
         CONFIG.logicalWidth - 28,
         48
       );
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      const zone = this.state.alignmentZone;
+      const zoneColor =
+        zone === "aligned"
+          ? CONFIG.palette.amber
+          : zone === "partial"
+          ? CONFIG.palette.cyan
+          : CONFIG.palette.danger;
+      const zoneLabel =
+        zone === "aligned"
+          ? "ALIGNED · STABLE"
+          : zone === "partial"
+          ? "PARTIAL ALIGNMENT"
+          : "MISALIGNED · DANGER";
+      ctx.font = "700 12px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = zoneColor;
+      ctx.fillText(zoneLabel, CONFIG.logicalWidth * 0.5, 22);
+
+      // Compact exposure / overwhelm gauge bar
+      const barW = 200;
+      const barH = 8;
+      const barX = CONFIG.logicalWidth * 0.5 - barW * 0.5;
+      const barY = 42;
+      ctx.fillStyle = "rgba(18, 24, 48, 0.85)";
+      roundRectPath(ctx, barX, barY, barW, barH, 4);
+      ctx.fill();
+      if (this.state.stealthExposure > 0.01) {
+        ctx.fillStyle =
+          this.state.stealthExposure > 0.68
+            ? CONFIG.palette.danger
+            : this.state.stealthExposure > 0.35
+            ? CONFIG.palette.amber
+            : CONFIG.palette.cyan;
+        roundRectPath(ctx, barX, barY, barW * this.state.stealthExposure, barH, 4);
+        ctx.fill();
+      }
+      ctx.strokeStyle = "rgba(216, 178, 100, 0.45)";
+      ctx.lineWidth = 1;
+      roundRectPath(ctx, barX, barY, barW, barH, 4);
+      ctx.stroke();
 
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
