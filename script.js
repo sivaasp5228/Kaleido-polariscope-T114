@@ -367,6 +367,9 @@
         pulseFlash: 0,
         alignmentZone: "partial",
         stealthExposure: 0,
+        gameOverReason: "Time expired before objective",
+        stabilityBonus: 0,
+        timeBonus: 0,
         ripples: [],
         crystals: [],
         motes: [],
@@ -510,6 +513,9 @@
       this.state.levelScore = 0;
       this.state.alignmentZone = "partial";
       this.state.stealthExposure = 0;
+      this.state.gameOverReason = "Time expired before objective";
+      this.state.stabilityBonus = 0;
+      this.state.timeBonus = 0;
       this.state.pulseFlash = 0.4;
       this.state.ripples.length = 0;
       if (this.gameplayObjects) {
@@ -718,6 +724,7 @@
         0.5 + 0.5 * Math.sin(this.state.elapsed * (3 + pLoad.stress * 6));
 
       if (pLoad.stability <= 0.08 && this.currentState === GAME_STATES.PLAYING) {
+        this.state.gameOverReason = "Crystal payload lost stability";
         this._playTone(146.83, 0.25, "sawtooth", 0.05);
         this.transitionTo(GAME_STATES.GAME_OVER);
         return;
@@ -1006,8 +1013,15 @@
 
       if (this.state.harmonicsCaptured >= level.requiredHarmonics) {
         const timeBonus = Math.round(this.state.timeRemaining * 5);
-        this.state.levelScore += timeBonus;
-        this.state.totalScore += timeBonus;
+        const stabVal =
+          this.gameplayObjects && this.gameplayObjects.payload
+            ? this.gameplayObjects.payload.stability
+            : 1;
+        const stabilityBonus = Math.round(stabVal * 150);
+        this.state.timeBonus = timeBonus;
+        this.state.stabilityBonus = stabilityBonus;
+        this.state.levelScore += timeBonus + stabilityBonus;
+        this.state.totalScore += timeBonus + stabilityBonus;
         this.transitionTo(GAME_STATES.LEVEL_COMPLETED);
       } else {
         this._nextTarget();
@@ -1220,6 +1234,7 @@
       // Countdown timer
       this.state.timeRemaining = Math.max(0, this.state.timeRemaining - dt);
       if (this.state.timeRemaining <= 0) {
+        this.state.gameOverReason = "Time expired before objective";
         this.transitionTo(GAME_STATES.GAME_OVER);
         return;
       }
@@ -1338,6 +1353,7 @@
           this._playTone(220, 0.12, "sawtooth", 0.03);
         }
         if (this.state.stealthExposure >= 1) {
+          this.state.gameOverReason = "Stage instability overwhelmed";
           this.transitionTo(GAME_STATES.GAME_OVER);
           return;
         }
@@ -2845,10 +2861,10 @@
       ctx.fillStyle = CONFIG.palette.white;
       ctx.fillText(`${level.id}. ${level.name}`, cx, cy - 68);
 
-      ctx.font = "500 14px 'Segoe UI', system-ui, sans-serif";
+      ctx.font = "500 13px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = CONFIG.palette.muted;
       ctx.fillText(
-        `Level Score: ${this.state.levelScore}   ·   Total: ${this.state.totalScore}   ·   Time Left: ${this.state.timeRemaining.toFixed(1)}s`,
+        `Level Score: ${this.state.levelScore}  (Time +${this.state.timeBonus}, Stability +${this.state.stabilityBonus})`,
         cx,
         cy - 36
       );
@@ -2913,7 +2929,7 @@
       ctx.font = "500 15px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = CONFIG.palette.white;
       ctx.fillText(
-        `Time expired on ${level.id}. ${level.name}`,
+        `${this.state.gameOverReason} (${level.id}. ${level.name})`,
         cx,
         cy - 64
       );
