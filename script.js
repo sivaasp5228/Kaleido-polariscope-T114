@@ -2,13 +2,69 @@
 
 /**
  * G0847: Kaleido Polariscope
- * Core Canvas 2D engine, responsive viewport manager, input handler,
- * and interactive optical polarization loop.
+ * Phase 2: Structured game-state management system with full Canvas 2D
+ * state transitions, level progression, pause/resume, victory & game over.
  */
 (() => {
   /* =========================================================================
-   * 1. Configuration & Constants
+   * 1. Configuration, States & Levels
    * ========================================================================= */
+  const GAME_STATES = Object.freeze({
+    MAIN_MENU: "main_menu",
+    LEVEL_SELECT: "level_select",
+    PLAYING: "playing",
+    PAUSED: "paused",
+    LEVEL_COMPLETED: "level_completed",
+    GAME_OVER: "game_over",
+  });
+
+  const LEVELS = Object.freeze([
+    {
+      id: 1,
+      name: "Prism Dawn",
+      symmetryIndex: 0, // 6-fold
+      requiredHarmonics: 3,
+      timeLimit: 45,
+      lockThreshold: 0.94,
+      lockHoldSeconds: 0.7,
+      targetDriftSpeed: 0,
+      hueShift: 0,
+    },
+    {
+      id: 2,
+      name: "Chromatic Axis",
+      symmetryIndex: 1, // 8-fold
+      requiredHarmonics: 4,
+      timeLimit: 50,
+      lockThreshold: 0.955,
+      lockHoldSeconds: 0.75,
+      targetDriftSpeed: 0.08,
+      hueShift: 45,
+    },
+    {
+      id: 3,
+      name: "Vernier Drift",
+      symmetryIndex: 2, // 10-fold
+      requiredHarmonics: 5,
+      timeLimit: 55,
+      lockThreshold: 0.965,
+      lockHoldSeconds: 0.8,
+      targetDriftSpeed: 0.16,
+      hueShift: 110,
+    },
+    {
+      id: 4,
+      name: "Harmonic Eclipse",
+      symmetryIndex: 3, // 12-fold
+      requiredHarmonics: 6,
+      timeLimit: 60,
+      lockThreshold: 0.975,
+      lockHoldSeconds: 0.85,
+      targetDriftSpeed: 0.24,
+      hueShift: 185,
+    },
+  ]);
+
   const CONFIG = Object.freeze({
     title: "G0847: KALEIDO POLARISCOPE",
     logicalWidth: 1280,
@@ -21,8 +77,6 @@
     emitterSpeed: 280,
     emitterMaxOffset: 135,
     wheelRotateStep: 0.055,
-    lockThreshold: 0.965,
-    lockHoldSeconds: 0.85,
     symmetryOptions: [6, 8, 10, 12],
     palette: {
       bgOuter: "#05070d",
@@ -32,9 +86,13 @@
       cyan: "#57e2e5",
       magenta: "#e85d9e",
       amber: "#f4c96b",
+      danger: "#ff6b7a",
       white: "#eef4ff",
-      muted: "rgba(238, 244, 255, 0.58)",
-      panel: "rgba(7, 11, 20, 0.68)",
+      muted: "rgba(238, 244, 255, 0.62)",
+      panel: "rgba(7, 11, 20, 0.84)",
+      panelBorder: "rgba(216, 178, 100, 0.45)",
+      buttonIdle: "rgba(18, 27, 48, 0.88)",
+      buttonHover: "rgba(38, 56, 94, 0.96)",
     },
   });
 
@@ -59,7 +117,6 @@
 
   /**
    * Malus's Law transmission intensity: I = cos^2(deltaTheta)
-   * Returns a value in [0, 1].
    */
   function malusIntensity(angleA, angleB) {
     const c = Math.cos(angleA - angleB);
@@ -70,6 +127,30 @@
     let diff = ((target - current + Math.PI) % TWO_PI) - Math.PI;
     if (diff < -Math.PI) diff += TWO_PI;
     return diff;
+  }
+
+  function pointInRect(px, py, rect) {
+    return (
+      px >= rect.x &&
+      px <= rect.x + rect.w &&
+      py >= rect.y &&
+      py <= rect.y + rect.h
+    );
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    const radius = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
   }
 
   /* =========================================================================
@@ -153,8 +234,10 @@
       const rect = this.canvas.getBoundingClientRect();
       this.pointer.screenX = event.clientX - rect.left;
       this.pointer.screenY = event.clientY - rect.top;
-      this.pointer.x = (this.pointer.screenX - this.transform.offsetX) / this.transform.scale;
-      this.pointer.y = (this.pointer.screenY - this.transform.offsetY) / this.transform.scale;
+      this.pointer.x =
+        (this.pointer.screenX - this.transform.offsetX) / this.transform.scale;
+      this.pointer.y =
+        (this.pointer.screenY - this.transform.offsetY) / this.transform.scale;
       this.pointer.active = true;
       this.pointer.inside = true;
     }
@@ -210,7 +293,7 @@
   }
 
   /* =========================================================================
-   * 4. Game State & Optical Simulation
+   * 4. Polariscope Game Engine & State Machine
    * ========================================================================= */
   class PolariscopeGame {
     constructor(canvas) {
@@ -227,23 +310,35 @@
         offsetY: 0,
       };
 
+      this.currentState = GAME_STATES.MAIN_MENU;
+      this.previousState = null;
+      this.uiButtons = [];
+
       this.state = {
         elapsed: 0,
         fps: 60,
+        levelIndex: 0,
+        unlockedLevel: 0,
+        bestScore: 0,
+        levelScore: 0,
+        totalScore: 0,
+        timeRemaining: LEVELS[0].timeLimit,
         polarizerAngle: Math.PI * 0.12,
         targetAngle: Math.PI * 0.36,
+        targetDriftDir: 1,
         emitterX: 0,
         emitterY: 0,
-        symmetryIndex: 1,
-        symmetryCount: CONFIG.symmetryOptions[1],
+        symmetryIndex: LEVELS[0].symmetryIndex,
+        symmetryCount: CONFIG.symmetryOptions[LEVELS[0].symmetryIndex],
         intensity: 0,
         lockProgress: 0,
-        score: 0,
         harmonicsCaptured: 0,
         pulseFlash: 0,
         ripples: [],
-        crystals: this._createInitialCrystals(),
+        crystals: [],
       };
+
+      this.stateHandlers = this._buildStateHandlers();
 
       this.rafId = 0;
       this.lastTimestamp = 0;
@@ -254,10 +349,135 @@
       this._loop = this._loop.bind(this);
     }
 
+    /* -----------------------------------------------------------------------
+     * Reusable Lifecycle / Initialization Helpers
+     * ----------------------------------------------------------------------- */
+    init() {
+      this.state.crystals = this._createInitialCrystals();
+      this._onResize();
+      window.addEventListener("resize", this._onResize);
+      this.input.attach();
+      this.transitionTo(GAME_STATES.MAIN_MENU);
+      this.lastTimestamp = performance.now();
+      this.rafId = requestAnimationFrame(this._loop);
+    }
+
+    start() {
+      this.init();
+    }
+
+    destroy() {
+      cancelAnimationFrame(this.rafId);
+      window.removeEventListener("resize", this._onResize);
+      this.input.detach();
+    }
+
+    _buildStateHandlers() {
+      return {
+        [GAME_STATES.MAIN_MENU]: {
+          enter: () => {
+            this.state.pulseFlash = 0.25;
+            this._spawnRipple(0, 0, CONFIG.palette.cyan, CONFIG.apertureRadius * 0.9);
+          },
+          update: (dt, presses) => this._updateMenu(dt, presses),
+          render: (ctx) => this._renderMainMenu(ctx),
+        },
+        [GAME_STATES.LEVEL_SELECT]: {
+          enter: () => {
+            this.state.pulseFlash = 0.2;
+          },
+          update: (dt, presses) => this._updateLevelSelect(dt, presses),
+          render: (ctx) => this._renderLevelSelect(ctx),
+        },
+        [GAME_STATES.PLAYING]: {
+          enter: (options) => {
+            if (!options || !options.resume) {
+              this._initLevel(this.state.levelIndex);
+            }
+          },
+          update: (dt, presses) => this._updatePlaying(dt, presses),
+          render: (ctx) => this._renderPlayingHUD(ctx),
+        },
+        [GAME_STATES.PAUSED]: {
+          enter: () => {},
+          update: (dt, presses) => this._updatePaused(dt, presses),
+          render: (ctx) => this._renderPausedOverlay(ctx),
+        },
+        [GAME_STATES.LEVEL_COMPLETED]: {
+          enter: () => {
+            this.state.pulseFlash = 0.9;
+            this._spawnRipple(0, 0, CONFIG.palette.amber, CONFIG.apertureRadius * 1.15);
+            if (this.state.levelIndex + 1 > this.state.unlockedLevel) {
+              this.state.unlockedLevel = Math.min(
+                LEVELS.length - 1,
+                this.state.levelIndex + 1
+              );
+            }
+            if (this.state.totalScore > this.state.bestScore) {
+              this.state.bestScore = this.state.totalScore;
+            }
+          },
+          update: (dt, presses) => this._updateLevelCompleted(dt, presses),
+          render: (ctx) => this._renderLevelCompletedOverlay(ctx),
+        },
+        [GAME_STATES.GAME_OVER]: {
+          enter: () => {
+            this.state.pulseFlash = 0.6;
+            this._spawnRipple(0, 0, CONFIG.palette.danger, CONFIG.apertureRadius);
+            if (this.state.totalScore > this.state.bestScore) {
+              this.state.bestScore = this.state.totalScore;
+            }
+          },
+          update: (dt, presses) => this._updateGameOver(dt, presses),
+          render: (ctx) => this._renderGameOverOverlay(ctx),
+        },
+      };
+    }
+
+    /**
+     * Reusable state transition function.
+     */
+    transitionTo(nextState, options = {}) {
+      if (!this.stateHandlers[nextState]) {
+        throw new Error(`G0847: Unknown game state "${nextState}"`);
+      }
+      this.previousState = this.currentState;
+      this.currentState = nextState;
+      this.uiButtons = [];
+      const handler = this.stateHandlers[nextState];
+      if (typeof handler.enter === "function") {
+        handler.enter(options);
+      }
+    }
+
+    _initLevel(levelIndex) {
+      const clampedIdx = clamp(levelIndex, 0, LEVELS.length - 1);
+      const level = LEVELS[clampedIdx];
+      this.state.levelIndex = clampedIdx;
+      this.state.symmetryIndex = level.symmetryIndex;
+      this.state.symmetryCount = CONFIG.symmetryOptions[level.symmetryIndex];
+      this.state.timeRemaining = level.timeLimit;
+      this.state.polarizerAngle = Math.PI * 0.12;
+      this.state.targetAngle = normalizeAngle(Math.PI * 0.36 + clampedIdx * 0.45);
+      this.state.targetDriftDir = clampedIdx % 2 === 0 ? 1 : -1;
+      this.state.emitterX = 0;
+      this.state.emitterY = 0;
+      this.state.lockProgress = 0;
+      this.state.harmonicsCaptured = 0;
+      this.state.levelScore = 0;
+      this.state.pulseFlash = 0.4;
+      this.state.ripples.length = 0;
+      this._spawnRipple(0, 0, CONFIG.palette.cyan, CONFIG.apertureRadius * 0.9);
+    }
+
+    _getCurrentLevel() {
+      return LEVELS[this.state.levelIndex] || LEVELS[0];
+    }
+
     _createInitialCrystals() {
       const crystals = [];
       for (let i = 0; i < 9; i++) {
-        const ring = 48 + (i % 3) * 58 + (i * 11) % 24;
+        const ring = 48 + (i % 3) * 58 + ((i * 11) % 24);
         const baseAngle = (i / 9) * TWO_PI;
         crystals.push({
           radius: ring,
@@ -269,20 +489,6 @@
         });
       }
       return crystals;
-    }
-
-    start() {
-      this._onResize();
-      window.addEventListener("resize", this._onResize);
-      this.input.attach();
-      this.lastTimestamp = performance.now();
-      this.rafId = requestAnimationFrame(this._loop);
-    }
-
-    destroy() {
-      cancelAnimationFrame(this.rafId);
-      window.removeEventListener("resize", this._onResize);
-      this.input.detach();
     }
 
     _onResize() {
@@ -314,6 +520,9 @@
       );
     }
 
+    /* -----------------------------------------------------------------------
+     * Reusable Effects & Gameplay Helpers
+     * ----------------------------------------------------------------------- */
     _spawnRipple(x, y, color, maxRadius) {
       this.state.ripples.push({
         x,
@@ -331,45 +540,8 @@
       const offset = 0.55 + Math.random() * 1.45;
       const direction = Math.random() < 0.5 ? 1 : -1;
       this.state.targetAngle = normalizeAngle(current + offset * direction);
+      this.state.targetDriftDir = direction;
       this.state.lockProgress = 0;
-    }
-
-    _reset() {
-      this.state.polarizerAngle = Math.PI * 0.12;
-      this.state.targetAngle = Math.PI * 0.36;
-      this.state.emitterX = 0;
-      this.state.emitterY = 0;
-      this.state.symmetryIndex = 1;
-      this.state.symmetryCount = CONFIG.symmetryOptions[1];
-      this.state.lockProgress = 0;
-      this.state.score = 0;
-      this.state.harmonicsCaptured = 0;
-      this.state.pulseFlash = 0.4;
-      this.state.ripples.length = 0;
-      this._spawnRipple(0, 0, CONFIG.palette.cyan, CONFIG.apertureRadius * 0.9);
-    }
-
-    _handleDiscreteInputs() {
-      const presses = this.input.consumePresses();
-      for (const code of presses) {
-        if (code === "Digit1") this._setSymmetry(0);
-        else if (code === "Digit2") this._setSymmetry(1);
-        else if (code === "Digit3") this._setSymmetry(2);
-        else if (code === "Digit4") this._setSymmetry(3);
-        else if (code === "KeyR") this._reset();
-        else if (code === "Space") {
-          this.state.pulseFlash = Math.max(this.state.pulseFlash, 0.55);
-          this._spawnRipple(
-            this.state.emitterX,
-            this.state.emitterY,
-            CONFIG.palette.amber,
-            CONFIG.apertureRadius * 0.85
-          );
-          if (this.state.intensity >= CONFIG.lockThreshold) {
-            this._completeCapture();
-          }
-        }
-      }
     }
 
     _setSymmetry(index) {
@@ -380,8 +552,10 @@
     }
 
     _completeCapture() {
+      const level = this._getCurrentLevel();
       const bonus = 100 + this.state.symmetryCount * 10;
-      this.state.score += bonus;
+      this.state.levelScore += bonus;
+      this.state.totalScore += bonus;
       this.state.harmonicsCaptured += 1;
       this.state.pulseFlash = 1.0;
       this._spawnRipple(0, 0, CONFIG.palette.amber, CONFIG.apertureRadius * 1.12);
@@ -391,118 +565,39 @@
         CONFIG.palette.cyan,
         CONFIG.apertureRadius * 0.78
       );
-      this._nextTarget();
+
+      if (this.state.harmonicsCaptured >= level.requiredHarmonics) {
+        const timeBonus = Math.round(this.state.timeRemaining * 5);
+        this.state.levelScore += timeBonus;
+        this.state.totalScore += timeBonus;
+        this.transitionTo(GAME_STATES.LEVEL_COMPLETED);
+      } else {
+        this._nextTarget();
+      }
     }
 
-    _update(dt) {
-      this.state.elapsed += dt;
-      this._fpsAccumulator += dt;
-      this._fpsFrames += 1;
-      if (this._fpsAccumulator >= 0.5) {
-        this.state.fps = Math.round(this._fpsFrames / this._fpsAccumulator);
-        this._fpsAccumulator = 0;
-        this._fpsFrames = 0;
-      }
-
-      this._handleDiscreteInputs();
-
-      const fine =
-        this.input.isDown("ShiftLeft") || this.input.isDown("ShiftRight");
-      const rotSpeed =
-        CONFIG.rotateSpeedRad * (fine ? CONFIG.fineRotateScale : 1);
-
-      // Keyboard rotation: Q/E
-      if (this.input.isDown("KeyQ")) {
-        this.state.polarizerAngle = normalizeAngle(
-          this.state.polarizerAngle - rotSpeed * dt
-        );
-      }
-      if (this.input.isDown("KeyE")) {
-        this.state.polarizerAngle = normalizeAngle(
-          this.state.polarizerAngle + rotSpeed * dt
-        );
-      }
-
-      // Mouse wheel rotation
-      const wheel = this.input.consumeWheel();
-      if (wheel !== 0) {
-        this.state.polarizerAngle = normalizeAngle(
-          this.state.polarizerAngle +
-            wheel * CONFIG.wheelRotateStep * (fine ? 0.5 : 1)
-        );
-      }
-
-      // Keyboard emitter offset: WASD / Arrow Keys
-      let moveX = 0;
-      let moveY = 0;
-      if (this.input.isDown("KeyA") || this.input.isDown("ArrowLeft")) moveX -= 1;
-      if (this.input.isDown("KeyD") || this.input.isDown("ArrowRight")) moveX += 1;
-      if (this.input.isDown("KeyW") || this.input.isDown("ArrowUp")) moveY -= 1;
-      if (this.input.isDown("KeyS") || this.input.isDown("ArrowDown")) moveY += 1;
-
-      if (moveX !== 0 || moveY !== 0) {
-        const len = Math.hypot(moveX, moveY);
-        this.state.emitterX += (moveX / len) * CONFIG.emitterSpeed * dt;
-        this.state.emitterY += (moveY / len) * CONFIG.emitterSpeed * dt;
-      } else if (this.input.pointer.down && this.input.pointer.inside) {
-        // Dragging inside the viewport smoothly guides the emitter & angle
-        const cx = CONFIG.logicalWidth * 0.5;
-        const cy = CONFIG.logicalHeight * 0.5;
-        const dx = this.input.pointer.x - cx;
-        const dy = this.input.pointer.y - cy;
-        this.state.emitterX += (dx * 0.65 - this.state.emitterX) * Math.min(1, dt * 10);
-        this.state.emitterY += (dy * 0.65 - this.state.emitterY) * Math.min(1, dt * 10);
-        const pointerAngle = Math.atan2(dy, dx);
-        const delta = shortestAngleDelta(this.state.polarizerAngle, pointerAngle);
-        this.state.polarizerAngle = normalizeAngle(
-          this.state.polarizerAngle + delta * Math.min(1, dt * 8)
-        );
-      }
-
-      // Constrain emitter inside polariscope optical field
-      const offsetDist = Math.hypot(this.state.emitterX, this.state.emitterY);
-      if (offsetDist > CONFIG.emitterMaxOffset) {
-        const s = CONFIG.emitterMaxOffset / offsetDist;
-        this.state.emitterX *= s;
-        this.state.emitterY *= s;
-      }
-
-      // Update Malus's Law transmission intensity
-      const intensity = malusIntensity(
-        this.state.polarizerAngle,
-        this.state.targetAngle
-      );
-      this.state.intensity = intensity;
-
-      // Harmonic lock progress
-      if (intensity >= CONFIG.lockThreshold) {
-        this.state.lockProgress = clamp(
-          this.state.lockProgress + dt / CONFIG.lockHoldSeconds,
-          0,
-          1
-        );
-        if (this.state.lockProgress >= 1) {
-          this._completeCapture();
+    _handleButtonClicks(presses) {
+      if (!presses.includes("PointerDown")) return false;
+      const px = this.input.pointer.x;
+      const py = this.input.pointer.y;
+      for (const btn of this.uiButtons) {
+        if (!btn.disabled && pointInRect(px, py, btn)) {
+          btn.onClick();
+          return true;
         }
-      } else {
-        this.state.lockProgress = Math.max(
-          0,
-          this.state.lockProgress - dt * 0.9
-        );
       }
+      return false;
+    }
 
-      // Decay flash
+    _animateAmbientField(dt, speedScale = 0.55) {
       this.state.pulseFlash = Math.max(0, this.state.pulseFlash - dt * 2.1);
 
-      // Animate crystals
-      const speedScale = 0.55 + intensity * 1.15;
       for (const crystal of this.state.crystals) {
         crystal.angle = normalizeAngle(
           crystal.angle + crystal.speed * speedScale * dt
         );
       }
 
-      // Animate ripples
       for (let i = this.state.ripples.length - 1; i >= 0; i--) {
         const r = this.state.ripples[i];
         r.life += dt;
@@ -515,16 +610,319 @@
       }
     }
 
+    /* -----------------------------------------------------------------------
+     * Per-State Update Functions
+     * ----------------------------------------------------------------------- */
+    _updateMenu(dt, presses) {
+      this.state.polarizerAngle = normalizeAngle(
+        this.state.polarizerAngle + dt * 0.22
+      );
+      this._animateAmbientField(dt, 0.45);
+      this.input.consumeWheel();
+
+      if (this._handleButtonClicks(presses)) return;
+      for (const code of presses) {
+        if (code === "Enter" || code === "Space") {
+          this.transitionTo(GAME_STATES.PLAYING);
+          return;
+        }
+        if (code === "KeyL") {
+          this.transitionTo(GAME_STATES.LEVEL_SELECT);
+          return;
+        }
+      }
+    }
+
+    _updateLevelSelect(dt, presses) {
+      this.state.polarizerAngle = normalizeAngle(
+        this.state.polarizerAngle + dt * 0.16
+      );
+      this._animateAmbientField(dt, 0.35);
+      this.input.consumeWheel();
+
+      if (this._handleButtonClicks(presses)) return;
+      for (const code of presses) {
+        if (code === "Escape" || code === "Backspace") {
+          this.transitionTo(GAME_STATES.MAIN_MENU);
+          return;
+        }
+        if (code === "Digit1") this._selectAndPlayLevel(0);
+        else if (code === "Digit2") this._selectAndPlayLevel(1);
+        else if (code === "Digit3") this._selectAndPlayLevel(2);
+        else if (code === "Digit4") this._selectAndPlayLevel(3);
+      }
+    }
+
+    _selectAndPlayLevel(index) {
+      if (index < 0 || index >= LEVELS.length) return;
+      if (index > this.state.unlockedLevel) return;
+      this.state.levelIndex = index;
+      this.transitionTo(GAME_STATES.PLAYING);
+    }
+
+    _updatePlaying(dt, presses) {
+      const level = this._getCurrentLevel();
+
+      for (const code of presses) {
+        if (code === "Escape" || code === "KeyP") {
+          this.transitionTo(GAME_STATES.PAUSED);
+          return;
+        }
+        if (code === "Digit1") this._setSymmetry(0);
+        else if (code === "Digit2") this._setSymmetry(1);
+        else if (code === "Digit3") this._setSymmetry(2);
+        else if (code === "Digit4") this._setSymmetry(3);
+        else if (code === "KeyR") {
+          this._initLevel(this.state.levelIndex);
+          return;
+        } else if (code === "Space") {
+          this.state.pulseFlash = Math.max(this.state.pulseFlash, 0.55);
+          this._spawnRipple(
+            this.state.emitterX,
+            this.state.emitterY,
+            CONFIG.palette.amber,
+            CONFIG.apertureRadius * 0.85
+          );
+          if (this.state.intensity >= level.lockThreshold) {
+            this._completeCapture();
+            return;
+          }
+        }
+      }
+
+      // Countdown timer
+      this.state.timeRemaining = Math.max(0, this.state.timeRemaining - dt);
+      if (this.state.timeRemaining <= 0) {
+        this.transitionTo(GAME_STATES.GAME_OVER);
+        return;
+      }
+
+      // Optional target drift on higher levels
+      if (level.targetDriftSpeed > 0) {
+        this.state.targetAngle = normalizeAngle(
+          this.state.targetAngle +
+            level.targetDriftSpeed * this.state.targetDriftDir * dt
+        );
+      }
+
+      const fine =
+        this.input.isDown("ShiftLeft") || this.input.isDown("ShiftRight");
+      const rotSpeed =
+        CONFIG.rotateSpeedRad * (fine ? CONFIG.fineRotateScale : 1);
+
+      if (this.input.isDown("KeyQ")) {
+        this.state.polarizerAngle = normalizeAngle(
+          this.state.polarizerAngle - rotSpeed * dt
+        );
+      }
+      if (this.input.isDown("KeyE")) {
+        this.state.polarizerAngle = normalizeAngle(
+          this.state.polarizerAngle + rotSpeed * dt
+        );
+      }
+
+      const wheel = this.input.consumeWheel();
+      if (wheel !== 0) {
+        this.state.polarizerAngle = normalizeAngle(
+          this.state.polarizerAngle +
+            wheel * CONFIG.wheelRotateStep * (fine ? 0.5 : 1)
+        );
+      }
+
+      // Emitter movement
+      let moveX = 0;
+      let moveY = 0;
+      if (this.input.isDown("KeyA") || this.input.isDown("ArrowLeft")) moveX -= 1;
+      if (this.input.isDown("KeyD") || this.input.isDown("ArrowRight")) moveX += 1;
+      if (this.input.isDown("KeyW") || this.input.isDown("ArrowUp")) moveY -= 1;
+      if (this.input.isDown("KeyS") || this.input.isDown("ArrowDown")) moveY += 1;
+
+      if (moveX !== 0 || moveY !== 0) {
+        const len = Math.hypot(moveX, moveY);
+        this.state.emitterX += (moveX / len) * CONFIG.emitterSpeed * dt;
+        this.state.emitterY += (moveY / len) * CONFIG.emitterSpeed * dt;
+      } else if (this.input.pointer.down && this.input.pointer.inside) {
+        const cx = CONFIG.logicalWidth * 0.5;
+        const cy = CONFIG.logicalHeight * 0.5;
+        const dx = this.input.pointer.x - cx;
+        const dy = this.input.pointer.y - cy;
+        this.state.emitterX +=
+          (dx * 0.65 - this.state.emitterX) * Math.min(1, dt * 10);
+        this.state.emitterY +=
+          (dy * 0.65 - this.state.emitterY) * Math.min(1, dt * 10);
+        const pointerAngle = Math.atan2(dy, dx);
+        const delta = shortestAngleDelta(
+          this.state.polarizerAngle,
+          pointerAngle
+        );
+        this.state.polarizerAngle = normalizeAngle(
+          this.state.polarizerAngle + delta * Math.min(1, dt * 8)
+        );
+      }
+
+      const offsetDist = Math.hypot(this.state.emitterX, this.state.emitterY);
+      if (offsetDist > CONFIG.emitterMaxOffset) {
+        const s = CONFIG.emitterMaxOffset / offsetDist;
+        this.state.emitterX *= s;
+        this.state.emitterY *= s;
+      }
+
+      const intensity = malusIntensity(
+        this.state.polarizerAngle,
+        this.state.targetAngle
+      );
+      this.state.intensity = intensity;
+
+      if (intensity >= level.lockThreshold) {
+        this.state.lockProgress = clamp(
+          this.state.lockProgress + dt / level.lockHoldSeconds,
+          0,
+          1
+        );
+        if (this.state.lockProgress >= 1) {
+          this._completeCapture();
+          return;
+        }
+      } else {
+        this.state.lockProgress = Math.max(
+          0,
+          this.state.lockProgress - dt * 0.9
+        );
+      }
+
+      this._animateAmbientField(dt, 0.55 + intensity * 1.15);
+    }
+
+    _updatePaused(dt, presses) {
+      this.input.consumeWheel();
+      if (this._handleButtonClicks(presses)) return;
+      for (const code of presses) {
+        if (code === "Escape" || code === "KeyP" || code === "Space") {
+          this.transitionTo(GAME_STATES.PLAYING, { resume: true });
+          return;
+        }
+        if (code === "KeyR") {
+          this.transitionTo(GAME_STATES.PLAYING);
+          return;
+        }
+        if (code === "KeyM") {
+          this.transitionTo(GAME_STATES.MAIN_MENU);
+          return;
+        }
+      }
+    }
+
+    _updateLevelCompleted(dt, presses) {
+      this.state.polarizerAngle = normalizeAngle(
+        this.state.polarizerAngle + dt * 0.35
+      );
+      this._animateAmbientField(dt, 0.85);
+      this.input.consumeWheel();
+      if (this._handleButtonClicks(presses)) return;
+      for (const code of presses) {
+        if (code === "Enter" || code === "Space") {
+          if (this.state.levelIndex < LEVELS.length - 1) {
+            this.state.levelIndex += 1;
+            this.transitionTo(GAME_STATES.PLAYING);
+          } else {
+            this.transitionTo(GAME_STATES.LEVEL_SELECT);
+          }
+          return;
+        }
+        if (code === "KeyR") {
+          this.transitionTo(GAME_STATES.PLAYING);
+          return;
+        }
+        if (code === "Escape") {
+          this.transitionTo(GAME_STATES.MAIN_MENU);
+          return;
+        }
+      }
+    }
+
+    _updateGameOver(dt, presses) {
+      this._animateAmbientField(dt, 0.25);
+      this.input.consumeWheel();
+      if (this._handleButtonClicks(presses)) return;
+      for (const code of presses) {
+        if (code === "Enter" || code === "Space" || code === "KeyR") {
+          this.transitionTo(GAME_STATES.PLAYING);
+          return;
+        }
+        if (code === "KeyL") {
+          this.transitionTo(GAME_STATES.LEVEL_SELECT);
+          return;
+        }
+        if (code === "Escape") {
+          this.transitionTo(GAME_STATES.MAIN_MENU);
+          return;
+        }
+      }
+    }
+
+    /* -----------------------------------------------------------------------
+     * Reusable UI Drawing Helper
+     * ----------------------------------------------------------------------- */
+    _drawButton(ctx, x, y, w, h, label, onClick, options = {}) {
+      const rect = { x, y, w, h, onClick, disabled: Boolean(options.disabled) };
+      this.uiButtons.push(rect);
+
+      const hovered =
+        !rect.disabled &&
+        this.input.pointer.inside &&
+        pointInRect(this.input.pointer.x, this.input.pointer.y, rect);
+
+      roundRectPath(ctx, x, y, w, h, 8);
+      ctx.fillStyle = rect.disabled
+        ? "rgba(18, 22, 34, 0.65)"
+        : hovered
+        ? CONFIG.palette.buttonHover
+        : options.accent
+        ? "rgba(216, 178, 100, 0.2)"
+        : CONFIG.palette.buttonIdle;
+      ctx.fill();
+
+      ctx.strokeStyle = rect.disabled
+        ? "rgba(238, 244, 255, 0.16)"
+        : hovered
+        ? CONFIG.palette.amber
+        : options.accent
+        ? CONFIG.palette.brass
+        : CONFIG.palette.panelBorder;
+      ctx.lineWidth = hovered ? 2.2 : 1.5;
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = options.font || "600 15px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = rect.disabled
+        ? "rgba(238, 244, 255, 0.32)"
+        : hovered || options.accent
+        ? CONFIG.palette.amber
+        : CONFIG.palette.white;
+      ctx.fillText(label, x + w * 0.5, y + h * 0.5);
+    }
+
+    _drawPanel(ctx, x, y, w, h) {
+      roundRectPath(ctx, x, y, w, h, 14);
+      ctx.fillStyle = CONFIG.palette.panel;
+      ctx.fill();
+      ctx.strokeStyle = CONFIG.palette.panelBorder;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    /* -----------------------------------------------------------------------
+     * Render Pipeline
+     * ----------------------------------------------------------------------- */
     _render() {
       const ctx = this.ctx;
       const { width, height, dpr, scale, offsetX, offsetY } = this.viewport;
 
-      // Clear full physical viewport
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = CONFIG.palette.bgOuter;
       ctx.fillRect(0, 0, width, height);
 
-      // Subtle full-screen radial ambience
       const bgGrad = ctx.createRadialGradient(
         width * 0.5,
         height * 0.5,
@@ -538,7 +936,6 @@
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, width, height);
 
-      // Switch to responsive logical coordinate space
       ctx.setTransform(
         dpr * scale,
         0,
@@ -553,11 +950,17 @@
 
       this._renderPolariscopeField(ctx, cx, cy);
       this._renderOuterRing(ctx, cx, cy);
-      this._renderHUD(ctx);
+
+      this.uiButtons = [];
+      const handler = this.stateHandlers[this.currentState];
+      if (handler && typeof handler.render === "function") {
+        handler.render(ctx);
+      }
     }
 
     _renderPolariscopeField(ctx, cx, cy) {
       const R = CONFIG.apertureRadius;
+      const level = this._getCurrentLevel();
       const {
         elapsed,
         polarizerAngle,
@@ -575,12 +978,10 @@
       ctx.save();
       ctx.translate(cx, cy);
 
-      // Clip interior optical aperture
       ctx.beginPath();
       ctx.arc(0, 0, R, 0, TWO_PI);
       ctx.clip();
 
-      // Interior base gradient
       const fieldGrad = ctx.createRadialGradient(
         emitterX * 0.5,
         emitterY * 0.5,
@@ -591,12 +992,11 @@
       );
       const glowAlpha = 0.22 + intensity * 0.32 + pulseFlash * 0.2;
       fieldGrad.addColorStop(0, `rgba(87, 226, 229, ${glowAlpha.toFixed(3)})`);
-      fieldGrad.addColorStop(0.55, `rgba(22, 26, 52, 0.92)`);
+      fieldGrad.addColorStop(0.55, "rgba(22, 26, 52, 0.92)");
       fieldGrad.addColorStop(1, "#05070d");
       ctx.fillStyle = fieldGrad;
       ctx.fillRect(-R, -R, R * 2, R * 2);
 
-      // Interference rings
       const ringCount = 5;
       for (let i = 1; i <= ringCount; i++) {
         const rr = (R / (ringCount + 0.5)) * i;
@@ -610,7 +1010,6 @@
         ctx.stroke();
       }
 
-      // Kaleidoscopic radial symmetry blades
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
       const sector = TWO_PI / symmetryCount;
@@ -618,13 +1017,11 @@
       for (let s = 0; s < symmetryCount; s++) {
         ctx.save();
         ctx.rotate(s * sector + polarizerAngle * 0.5);
-        if (s % 2 === 1) {
-          ctx.scale(1, -1);
-        }
+        if (s % 2 === 1) ctx.scale(1, -1);
 
-        // Primary polarized beam ray
         const rayGrad = ctx.createLinearGradient(0, 0, R, 0);
-        const hue = (180 + (1 - intensity) * 120 + elapsed * 14) % 360;
+        const hue =
+          (180 + level.hueShift + (1 - intensity) * 120 + elapsed * 14) % 360;
         rayGrad.addColorStop(
           0,
           `hsla(${hue.toFixed(0)}, 90%, 72%, ${(0.18 + intensity * 0.28).toFixed(3)})`
@@ -642,7 +1039,6 @@
         ctx.closePath();
         ctx.fill();
 
-        // Refracted crystal facets
         for (const c of crystals) {
           const px = Math.cos(c.angle) * c.radius + emitterX * 0.28;
           const py = Math.sin(c.angle) * c.radius + emitterY * 0.28;
@@ -660,60 +1056,61 @@
           ctx.closePath();
           ctx.fill();
         }
-
         ctx.restore();
       }
       ctx.restore();
 
-      // Target polarization axis (dashed amber)
-      ctx.save();
-      ctx.rotate(targetAngle);
-      ctx.setLineDash([8, 8]);
-      ctx.strokeStyle = "rgba(244, 201, 107, 0.72)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-R, 0);
-      ctx.lineTo(R, 0);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.restore();
+      // Target axis & player polarizer axis shown most clearly during play/pause
+      const showAxes =
+        this.currentState === GAME_STATES.PLAYING ||
+        this.currentState === GAME_STATES.PAUSED;
 
-      // Player polarizer axis (solid cyan -> amber at lock)
-      ctx.save();
-      ctx.rotate(polarizerAngle);
-      const axisColor =
-        intensity >= CONFIG.lockThreshold
-          ? CONFIG.palette.amber
-          : CONFIG.palette.cyan;
-      ctx.strokeStyle = axisColor;
-      ctx.lineWidth = 2.5 + intensity * 1.5;
-      ctx.beginPath();
-      ctx.moveTo(-R + 8, 0);
-      ctx.lineTo(R - 8, 0);
-      ctx.stroke();
+      if (showAxes) {
+        ctx.save();
+        ctx.rotate(targetAngle);
+        ctx.setLineDash([8, 8]);
+        ctx.strokeStyle = "rgba(244, 201, 107, 0.72)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-R, 0);
+        ctx.lineTo(R, 0);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
 
-      // Axis end markers
-      ctx.fillStyle = axisColor;
-      ctx.beginPath();
-      ctx.arc(R - 14, 0, 5, 0, TWO_PI);
-      ctx.arc(-R + 14, 0, 5, 0, TWO_PI);
-      ctx.fill();
-      ctx.restore();
+        ctx.save();
+        ctx.rotate(polarizerAngle);
+        const axisColor =
+          intensity >= level.lockThreshold
+            ? CONFIG.palette.amber
+            : CONFIG.palette.cyan;
+        ctx.strokeStyle = axisColor;
+        ctx.lineWidth = 2.5 + intensity * 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-R + 8, 0);
+        ctx.lineTo(R - 8, 0);
+        ctx.stroke();
 
-      // Emitter aperture node
-      ctx.save();
-      ctx.translate(emitterX, emitterY);
-      const nodeRadius = 11 + intensity * 4;
-      ctx.beginPath();
-      ctx.arc(0, 0, nodeRadius, 0, TWO_PI);
-      ctx.fillStyle = `rgba(238, 244, 255, ${(0.28 + intensity * 0.6).toFixed(3)})`;
-      ctx.fill();
-      ctx.strokeStyle = axisColor;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.restore();
+        ctx.fillStyle = axisColor;
+        ctx.beginPath();
+        ctx.arc(R - 14, 0, 5, 0, TWO_PI);
+        ctx.arc(-R + 14, 0, 5, 0, TWO_PI);
+        ctx.fill();
+        ctx.restore();
 
-      // Optical ripples
+        ctx.save();
+        ctx.translate(emitterX, emitterY);
+        const nodeRadius = 11 + intensity * 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, nodeRadius, 0, TWO_PI);
+        ctx.fillStyle = `rgba(238, 244, 255, ${(0.28 + intensity * 0.6).toFixed(3)})`;
+        ctx.fill();
+        ctx.strokeStyle = axisColor;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+
       for (const r of ripples) {
         const alpha = 1 - r.life / r.duration;
         ctx.beginPath();
@@ -725,10 +1122,15 @@
       }
       ctx.globalAlpha = 1;
 
-      // Harmonic lock progress arc
-      if (lockProgress > 0) {
+      if (showAxes && lockProgress > 0) {
         ctx.beginPath();
-        ctx.arc(0, 0, R - 10, -Math.PI * 0.5, -Math.PI * 0.5 + TWO_PI * lockProgress);
+        ctx.arc(
+          0,
+          0,
+          R - 10,
+          -Math.PI * 0.5,
+          -Math.PI * 0.5 + TWO_PI * lockProgress
+        );
         ctx.strokeStyle = CONFIG.palette.amber;
         ctx.lineWidth = 5;
         ctx.stroke();
@@ -742,7 +1144,6 @@
       ctx.save();
       ctx.translate(cx, cy);
 
-      // Outer brass bezel
       ctx.beginPath();
       ctx.arc(0, 0, R + 2, 0, TWO_PI);
       ctx.strokeStyle = CONFIG.palette.brass;
@@ -755,7 +1156,6 @@
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // Degree vernier ticks
       for (let deg = 0; deg < 360; deg += 5) {
         const rad = (deg * Math.PI) / 180;
         const isMajor = deg % 30 === 0;
@@ -772,79 +1172,410 @@
         ctx.stroke();
       }
 
-      // Target angle chevron outside bezel
-      const tRad = this.state.targetAngle;
-      ctx.save();
-      ctx.rotate(tRad);
-      ctx.fillStyle = CONFIG.palette.amber;
-      ctx.beginPath();
-      ctx.moveTo(R + 22, 0);
-      ctx.lineTo(R + 32, -6);
-      ctx.lineTo(R + 32, 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+      if (
+        this.currentState === GAME_STATES.PLAYING ||
+        this.currentState === GAME_STATES.PAUSED
+      ) {
+        ctx.save();
+        ctx.rotate(this.state.targetAngle);
+        ctx.fillStyle = CONFIG.palette.amber;
+        ctx.beginPath();
+        ctx.moveTo(R + 22, 0);
+        ctx.lineTo(R + 32, -6);
+        ctx.lineTo(R + 32, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
 
       ctx.restore();
     }
 
-    _renderHUD(ctx) {
+    /* -----------------------------------------------------------------------
+     * Per-State Renderers
+     * ----------------------------------------------------------------------- */
+    _renderMainMenu(ctx) {
+      const cx = CONFIG.logicalWidth * 0.5;
+      const cy = CONFIG.logicalHeight * 0.5;
+
+      this._drawPanel(ctx, cx - 260, cy - 150, 520, 300);
+
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "700 32px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.brass;
+      ctx.fillText(CONFIG.title, cx, cy - 82);
+
+      ctx.font = "500 14px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.muted;
+      ctx.fillText(
+        "Align the polarizer axis with the harmonic target before time expires.",
+        cx,
+        cy - 44
+      );
+      ctx.fillText(
+        `Best Score: ${this.state.bestScore}   ·   Levels Unlocked: ${this.state.unlockedLevel + 1}/${LEVELS.length}`,
+        cx,
+        cy - 18
+      );
+      ctx.restore();
+
+      this._drawButton(
+        ctx,
+        cx - 140,
+        cy + 16,
+        280,
+        46,
+        "PLAY (Enter)",
+        () => this.transitionTo(GAME_STATES.PLAYING),
+        { accent: true }
+      );
+      this._drawButton(
+        ctx,
+        cx - 140,
+        cy + 74,
+        280,
+        44,
+        "LEVEL SELECT (L)",
+        () => this.transitionTo(GAME_STATES.LEVEL_SELECT)
+      );
+    }
+
+    _renderLevelSelect(ctx) {
+      const cx = CONFIG.logicalWidth * 0.5;
+      const cy = CONFIG.logicalHeight * 0.5;
+
+      this._drawPanel(ctx, cx - 340, cy - 210, 680, 420);
+
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "700 28px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.brass;
+      ctx.fillText("LEVEL SELECTION", cx, cy - 160);
+      ctx.restore();
+
+      const cardW = 290;
+      const cardH = 104;
+      const gapX = 24;
+      const gapY = 20;
+      const startX = cx - cardW - gapX * 0.5;
+      const startY = cy - 115;
+
+      LEVELS.forEach((level, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const x = startX + col * (cardW + gapX);
+        const y = startY + row * (cardH + gapY);
+        const locked = idx > this.state.unlockedLevel;
+        const fold = CONFIG.symmetryOptions[level.symmetryIndex];
+
+        this._drawButton(
+          ctx,
+          x,
+          y,
+          cardW,
+          cardH,
+          locked
+            ? `Level ${level.id}: Locked`
+            : `${level.id}. ${level.name}`,
+          () => this._selectAndPlayLevel(idx),
+          {
+            disabled: locked,
+            accent: idx === this.state.levelIndex && !locked,
+            font: "700 16px 'Segoe UI', system-ui, sans-serif",
+          }
+        );
+
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillStyle = locked
+          ? "rgba(238, 244, 255, 0.25)"
+          : CONFIG.palette.muted;
+        ctx.fillText(
+          `${fold}-Fold  ·  ${level.requiredHarmonics} Harmonics  ·  ${level.timeLimit}s`,
+          x + cardW * 0.5,
+          y + cardH - 12
+        );
+        ctx.restore();
+      });
+
+      this._drawButton(
+        ctx,
+        cx - 110,
+        cy + 146,
+        220,
+        42,
+        "BACK TO MENU (Esc)",
+        () => this.transitionTo(GAME_STATES.MAIN_MENU)
+      );
+    }
+
+    _renderPlayingHUD(ctx) {
+      const level = this._getCurrentLevel();
       const {
         polarizerAngle,
         targetAngle,
         symmetryCount,
         intensity,
-        score,
+        totalScore,
         harmonicsCaptured,
+        timeRemaining,
         fps,
       } = this.state;
 
       const pct = Math.round(intensity * 100);
+      const timeLow = timeRemaining <= 10;
 
-      // Top-left title & score
       ctx.save();
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
       ctx.font = "700 18px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = CONFIG.palette.brass;
-      ctx.fillText(CONFIG.title, 28, 24);
+      ctx.fillText(`LVL ${level.id}: ${level.name.toUpperCase()}`, 28, 24);
 
       ctx.font = "500 13px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = CONFIG.palette.muted;
       ctx.fillText(
-        `SCORE ${score}   |   HARMONICS ${harmonicsCaptured}   |   SYMMETRY ${symmetryCount}-FOLD`,
+        `SCORE ${totalScore}   |   HARMONICS ${harmonicsCaptured}/${level.requiredHarmonics}   |   ${symmetryCount}-FOLD`,
         28,
         50
       );
 
-      // Top-right telemetry
       ctx.textAlign = "right";
+      ctx.font = "700 15px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = timeLow ? CONFIG.palette.danger : CONFIG.palette.white;
+      ctx.fillText(`TIME ${timeRemaining.toFixed(1)}s`, CONFIG.logicalWidth - 28, 24);
+
       ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle =
-        intensity >= CONFIG.lockThreshold
+        intensity >= level.lockThreshold
           ? CONFIG.palette.amber
           : CONFIG.palette.cyan;
-      ctx.fillText(`ALIGNMENT ${pct}%`, CONFIG.logicalWidth - 28, 26);
-
-      ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = CONFIG.palette.muted;
       ctx.fillText(
-        `POL ${radToDeg(polarizerAngle).toFixed(1)}°  /  TGT ${radToDeg(targetAngle).toFixed(1)}°  ·  ${fps} FPS`,
+        `ALIGN ${pct}%  ·  POL ${radToDeg(polarizerAngle).toFixed(0)}° / TGT ${radToDeg(targetAngle).toFixed(0)}°  ·  ${fps} FPS`,
         CONFIG.logicalWidth - 28,
         48
       );
 
-      // Bottom-center controls hint
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
       ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = "rgba(238, 244, 255, 0.5)";
       ctx.fillText(
-        "Q/E or Wheel: Rotate Polarizer  ·  WASD/Arrows or Drag: Shift Emitter  ·  1-4: Symmetry  ·  Space: Pulse  ·  R: Reset",
+        "Q/E or Wheel: Rotate  ·  WASD/Arrows or Drag: Shift  ·  1-4: Symmetry  ·  Space: Pulse  ·  P/Esc: Pause  ·  R: Restart",
         CONFIG.logicalWidth * 0.5,
         CONFIG.logicalHeight - 20
       );
       ctx.restore();
+    }
+
+    _renderPausedOverlay(ctx) {
+      this._renderPlayingHUD(ctx);
+      ctx.save();
+      ctx.fillStyle = "rgba(5, 7, 13, 0.55)";
+      ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+      ctx.restore();
+
+      const cx = CONFIG.logicalWidth * 0.5;
+      const cy = CONFIG.logicalHeight * 0.5;
+      this._drawPanel(ctx, cx - 210, cy - 150, 420, 300);
+
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "700 28px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.brass;
+      ctx.fillText("PAUSED", cx, cy - 92);
+      ctx.restore();
+
+      this._drawButton(
+        ctx,
+        cx - 130,
+        cy - 40,
+        260,
+        44,
+        "RESUME (P / Esc)",
+        () => this.transitionTo(GAME_STATES.PLAYING, { resume: true }),
+        { accent: true }
+      );
+      this._drawButton(
+        ctx,
+        cx - 130,
+        cy + 16,
+        260,
+        44,
+        "RESTART LEVEL (R)",
+        () => this.transitionTo(GAME_STATES.PLAYING)
+      );
+      this._drawButton(
+        ctx,
+        cx - 130,
+        cy + 72,
+        260,
+        44,
+        "MAIN MENU (M)",
+        () => this.transitionTo(GAME_STATES.MAIN_MENU)
+      );
+    }
+
+    _renderLevelCompletedOverlay(ctx) {
+      const cx = CONFIG.logicalWidth * 0.5;
+      const cy = CONFIG.logicalHeight * 0.5;
+      const level = this._getCurrentLevel();
+      const hasNext = this.state.levelIndex < LEVELS.length - 1;
+
+      ctx.save();
+      ctx.fillStyle = "rgba(5, 7, 13, 0.52)";
+      ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+      ctx.restore();
+
+      this._drawPanel(ctx, cx - 240, cy - 165, 480, 330);
+
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "700 28px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.amber;
+      ctx.fillText("LEVEL COMPLETED", cx, cy - 106);
+
+      ctx.font = "500 15px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.white;
+      ctx.fillText(`${level.id}. ${level.name}`, cx, cy - 68);
+
+      ctx.font = "500 14px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.muted;
+      ctx.fillText(
+        `Level Score: ${this.state.levelScore}   ·   Total: ${this.state.totalScore}   ·   Time Left: ${this.state.timeRemaining.toFixed(1)}s`,
+        cx,
+        cy - 36
+      );
+      ctx.restore();
+
+      this._drawButton(
+        ctx,
+        cx - 140,
+        cy + 4,
+        280,
+        44,
+        hasNext ? "NEXT LEVEL (Enter)" : "LEVEL SELECT (Enter)",
+        () => {
+          if (hasNext) {
+            this.state.levelIndex += 1;
+            this.transitionTo(GAME_STATES.PLAYING);
+          } else {
+            this.transitionTo(GAME_STATES.LEVEL_SELECT);
+          }
+        },
+        { accent: true }
+      );
+      this._drawButton(
+        ctx,
+        cx - 140,
+        cy + 58,
+        280,
+        42,
+        "REPLAY LEVEL (R)",
+        () => this.transitionTo(GAME_STATES.PLAYING)
+      );
+      this._drawButton(
+        ctx,
+        cx - 140,
+        cy + 108,
+        280,
+        40,
+        "MAIN MENU (Esc)",
+        () => this.transitionTo(GAME_STATES.MAIN_MENU)
+      );
+    }
+
+    _renderGameOverOverlay(ctx) {
+      const cx = CONFIG.logicalWidth * 0.5;
+      const cy = CONFIG.logicalHeight * 0.5;
+      const level = this._getCurrentLevel();
+
+      ctx.save();
+      ctx.fillStyle = "rgba(5, 7, 13, 0.58)";
+      ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+      ctx.restore();
+
+      this._drawPanel(ctx, cx - 240, cy - 160, 480, 320);
+
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "700 30px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.danger;
+      ctx.fillText("GAME OVER", cx, cy - 102);
+
+      ctx.font = "500 15px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.white;
+      ctx.fillText(
+        `Time expired on ${level.id}. ${level.name}`,
+        cx,
+        cy - 64
+      );
+
+      ctx.font = "500 14px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = CONFIG.palette.muted;
+      ctx.fillText(
+        `Harmonics: ${this.state.harmonicsCaptured}/${level.requiredHarmonics}   ·   Score: ${this.state.totalScore}   ·   Best: ${this.state.bestScore}`,
+        cx,
+        cy - 32
+      );
+      ctx.restore();
+
+      this._drawButton(
+        ctx,
+        cx - 140,
+        cy + 6,
+        280,
+        44,
+        "RETRY LEVEL (Enter / R)",
+        () => this.transitionTo(GAME_STATES.PLAYING),
+        { accent: true }
+      );
+      this._drawButton(
+        ctx,
+        cx - 140,
+        cy + 60,
+        280,
+        42,
+        "LEVEL SELECT (L)",
+        () => this.transitionTo(GAME_STATES.LEVEL_SELECT)
+      );
+      this._drawButton(
+        ctx,
+        cx - 140,
+        cy + 110,
+        280,
+        40,
+        "MAIN MENU (Esc)",
+        () => this.transitionTo(GAME_STATES.MAIN_MENU)
+      );
+    }
+
+    /* -----------------------------------------------------------------------
+     * Main Frame Loop
+     * ----------------------------------------------------------------------- */
+    _update(dt) {
+      this.state.elapsed += dt;
+      this._fpsAccumulator += dt;
+      this._fpsFrames += 1;
+      if (this._fpsAccumulator >= 0.5) {
+        this.state.fps = Math.round(this._fpsFrames / this._fpsAccumulator);
+        this._fpsAccumulator = 0;
+        this._fpsFrames = 0;
+      }
+
+      const presses = this.input.consumePresses();
+      const handler = this.stateHandlers[this.currentState];
+      if (handler && typeof handler.update === "function") {
+        handler.update(dt, presses);
+      }
     }
 
     _loop(timestamp) {
@@ -870,10 +1601,16 @@
   const game = new PolariscopeGame(canvas);
   game.start();
 
-  // Expose minimal read-only handle for debugging
   window.__KALEIDO_POLARISCOPE__ = {
+    states: GAME_STATES,
+    transitionTo: (nextState, options) => game.transitionTo(nextState, options),
     getState: () => ({
-      score: game.state.score,
+      currentState: game.currentState,
+      levelIndex: game.state.levelIndex,
+      unlockedLevel: game.state.unlockedLevel,
+      totalScore: game.state.totalScore,
+      levelScore: game.state.levelScore,
+      timeRemaining: game.state.timeRemaining,
       harmonicsCaptured: game.state.harmonicsCaptured,
       intensity: game.state.intensity,
       symmetryCount: game.state.symmetryCount,
