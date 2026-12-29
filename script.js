@@ -79,20 +79,23 @@
     wheelRotateStep: 0.055,
     symmetryOptions: [6, 8, 10, 12],
     palette: {
-      bgOuter: "#05070d",
-      bgInner: "#0b1120",
+      bgOuter: "#040712",
+      bgInner: "#0b1128",
+      leadDark: "#070b18",
       brass: "#d8b264",
-      brassDim: "rgba(216, 178, 100, 0.32)",
-      cyan: "#57e2e5",
+      brassDim: "rgba(216, 178, 100, 0.36)",
+      cyan: "#38e8ff",
+      violet: "#9a6bff",
+      violetDim: "rgba(139, 92, 246, 0.28)",
       magenta: "#e85d9e",
-      amber: "#f4c96b",
+      amber: "#f4d284",
       danger: "#ff6b7a",
       white: "#eef4ff",
-      muted: "rgba(238, 244, 255, 0.62)",
-      panel: "rgba(7, 11, 20, 0.84)",
-      panelBorder: "rgba(216, 178, 100, 0.45)",
-      buttonIdle: "rgba(18, 27, 48, 0.88)",
-      buttonHover: "rgba(38, 56, 94, 0.96)",
+      muted: "rgba(238, 244, 255, 0.66)",
+      panel: "rgba(6, 10, 24, 0.86)",
+      panelBorder: "rgba(216, 178, 100, 0.52)",
+      buttonIdle: "rgba(16, 24, 52, 0.9)",
+      buttonHover: "rgba(44, 54, 104, 0.96)",
     },
   });
 
@@ -336,7 +339,10 @@
         pulseFlash: 0,
         ripples: [],
         crystals: [],
+        motes: [],
       };
+
+      this.glassTexture = null;
 
       this.stateHandlers = this._buildStateHandlers();
 
@@ -354,6 +360,8 @@
      * ----------------------------------------------------------------------- */
     init() {
       this.state.crystals = this._createInitialCrystals();
+      this.state.motes = this._createAmbientMotes();
+      this.glassTexture = this._createGlassTexture();
       this._onResize();
       window.addEventListener("resize", this._onResize);
       this.input.attach();
@@ -491,6 +499,65 @@
       return crystals;
     }
 
+    _createAmbientMotes() {
+      const motes = [];
+      for (let i = 0; i < 36; i++) {
+        motes.push({
+          x: Math.random() * CONFIG.logicalWidth,
+          y: Math.random() * CONFIG.logicalHeight,
+          r: 0.9 + Math.random() * 2.1,
+          vy: -6 - Math.random() * 14,
+          vx: (Math.random() - 0.5) * 8,
+          phase: Math.random() * TWO_PI,
+          tone: i % 3 === 0 ? "gold" : i % 2 === 0 ? "cyan" : "violet",
+        });
+      }
+      return motes;
+    }
+
+    _createGlassTexture() {
+      const size = 256;
+      const off = document.createElement("canvas");
+      off.width = size;
+      off.height = size;
+      const g = off.getContext("2d");
+
+      g.fillStyle = "rgba(10, 14, 34, 0)";
+      g.fillRect(0, 0, size, size);
+
+      // Subtle mottled cathedral glass patches
+      for (let i = 0; i < 90; i++) {
+        const x = Math.random() * size;
+        const y = Math.random() * size;
+        const rad = 10 + Math.random() * 26;
+        const grad = g.createRadialGradient(x, y, 0, x, y, rad);
+        const tone =
+          i % 3 === 0
+            ? "rgba(154, 107, 255, 0.045)"
+            : i % 2 === 0
+            ? "rgba(56, 232, 255, 0.035)"
+            : "rgba(244, 210, 132, 0.025)";
+        grad.addColorStop(0, tone);
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        g.fillStyle = grad;
+        g.beginPath();
+        g.arc(x, y, rad, 0, TWO_PI);
+        g.fill();
+      }
+
+      // Faint diagonal glass sheen striations
+      g.strokeStyle = "rgba(255, 255, 255, 0.022)";
+      g.lineWidth = 1;
+      for (let d = -size; d < size * 2; d += 14) {
+        g.beginPath();
+        g.moveTo(d, 0);
+        g.lineTo(d + size, size);
+        g.stroke();
+      }
+
+      return off;
+    }
+
     _onResize() {
       const dpr = Math.min(window.devicePixelRatio || 1, CONFIG.maxDpr);
       const width = Math.max(1, window.innerWidth);
@@ -596,6 +663,18 @@
         crystal.angle = normalizeAngle(
           crystal.angle + crystal.speed * speedScale * dt
         );
+      }
+
+      for (const mote of this.state.motes) {
+        mote.x += mote.vx * dt;
+        mote.y += mote.vy * dt;
+        mote.phase += dt * 1.4;
+        if (mote.y < -12) {
+          mote.y = CONFIG.logicalHeight + 12;
+          mote.x = Math.random() * CONFIG.logicalWidth;
+        }
+        if (mote.x < -12) mote.x = CONFIG.logicalWidth + 12;
+        else if (mote.x > CONFIG.logicalWidth + 12) mote.x = -12;
       }
 
       for (let i = this.state.ripples.length - 1; i >= 0; i--) {
@@ -948,14 +1027,81 @@
       const cx = CONFIG.logicalWidth * 0.5;
       const cy = CONFIG.logicalHeight * 0.5;
 
+      this._renderBackdropArchitecture(ctx, cx, cy);
       this._renderPolariscopeField(ctx, cx, cy);
       this._renderOuterRing(ctx, cx, cy);
+      this._renderAmbientMotes(ctx);
 
       this.uiButtons = [];
       const handler = this.stateHandlers[this.currentState];
       if (handler && typeof handler.render === "function") {
         handler.render(ctx);
       }
+    }
+
+    _renderBackdropArchitecture(ctx, cx, cy) {
+      const W = CONFIG.logicalWidth;
+      const H = CONFIG.logicalHeight;
+
+      // Subtle atmospheric violet & cyan bloom behind the rose window
+      const halo = ctx.createRadialGradient(cx, cy, 120, cx, cy, 520);
+      halo.addColorStop(0, "rgba(154, 107, 255, 0.22)");
+      halo.addColorStop(0.45, "rgba(56, 232, 255, 0.08)");
+      halo.addColorStop(1, "rgba(4, 7, 18, 0)");
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, W, H);
+
+      // Decorative cathedral frame border
+      ctx.save();
+      ctx.strokeStyle = "rgba(216, 178, 100, 0.18)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(14, 14, W - 28, H - 28);
+      ctx.strokeStyle = "rgba(154, 107, 255, 0.14)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(20, 20, W - 40, H - 40);
+
+      // Symmetrical side lancet diamond tracery
+      const sides = [110, W - 110];
+      for (const sx of sides) {
+        ctx.save();
+        ctx.translate(sx, cy);
+        ctx.strokeStyle = "rgba(216, 178, 100, 0.16)";
+        ctx.lineWidth = 1.25;
+        for (const offset of [-180, 0, 180]) {
+          ctx.beginPath();
+          ctx.moveTo(0, offset - 52);
+          ctx.lineTo(28, offset);
+          ctx.lineTo(0, offset + 52);
+          ctx.lineTo(-28, offset);
+          ctx.closePath();
+          ctx.fillStyle =
+            offset === 0
+              ? "rgba(56, 232, 255, 0.045)"
+              : "rgba(154, 107, 255, 0.045)";
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    _renderAmbientMotes(ctx) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (const m of this.state.motes) {
+        const pulse = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(m.phase));
+        ctx.fillStyle =
+          m.tone === "gold"
+            ? `rgba(244, 210, 132, ${pulse.toFixed(3)})`
+            : m.tone === "cyan"
+            ? `rgba(56, 232, 255, ${(pulse * 0.85).toFixed(3)})`
+            : `rgba(154, 107, 255, ${(pulse * 0.9).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r, 0, TWO_PI);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     _renderPolariscopeField(ctx, cx, cy) {
@@ -982,6 +1128,7 @@
       ctx.arc(0, 0, R, 0, TWO_PI);
       ctx.clip();
 
+      // Deep navy-violet glass field
       const fieldGrad = ctx.createRadialGradient(
         emitterX * 0.5,
         emitterY * 0.5,
@@ -990,12 +1137,67 @@
         0,
         R
       );
-      const glowAlpha = 0.22 + intensity * 0.32 + pulseFlash * 0.2;
-      fieldGrad.addColorStop(0, `rgba(87, 226, 229, ${glowAlpha.toFixed(3)})`);
-      fieldGrad.addColorStop(0.55, "rgba(22, 26, 52, 0.92)");
-      fieldGrad.addColorStop(1, "#05070d");
+      const glowAlpha = 0.24 + intensity * 0.3 + pulseFlash * 0.2;
+      fieldGrad.addColorStop(0, `rgba(56, 232, 255, ${glowAlpha.toFixed(3)})`);
+      fieldGrad.addColorStop(0.38, "rgba(62, 36, 128, 0.56)");
+      fieldGrad.addColorStop(0.75, "rgba(14, 20, 48, 0.94)");
+      fieldGrad.addColorStop(1, "#040712");
       ctx.fillStyle = fieldGrad;
       ctx.fillRect(-R, -R, R * 2, R * 2);
+
+      // Symmetrical stained-glass rose window petal panes
+      const petalCount = symmetryCount;
+      const petalStep = TWO_PI / petalCount;
+      for (let i = 0; i < petalCount; i++) {
+        ctx.save();
+        ctx.rotate(i * petalStep);
+
+        // Outer lancet petal
+        ctx.beginPath();
+        ctx.moveTo(R * 0.34, 0);
+        ctx.quadraticCurveTo(R * 0.68, -R * 0.2, R * 0.96, 0);
+        ctx.quadraticCurveTo(R * 0.68, R * 0.2, R * 0.34, 0);
+        ctx.closePath();
+        const isEven = i % 2 === 0;
+        ctx.fillStyle = isEven
+          ? `rgba(154, 107, 255, ${(0.1 + intensity * 0.12).toFixed(3)})`
+          : `rgba(56, 232, 255, ${(0.08 + intensity * 0.11).toFixed(3)})`;
+        ctx.fill();
+        ctx.strokeStyle = "rgba(7, 11, 24, 0.85)";
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+        ctx.strokeStyle = isEven
+          ? "rgba(216, 178, 100, 0.26)"
+          : "rgba(56, 232, 255, 0.22)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Subtle inner trefoil diamond near bezel
+        const dx = R * 0.82;
+        ctx.beginPath();
+        ctx.moveTo(dx + 14, 0);
+        ctx.lineTo(dx, -9);
+        ctx.lineTo(dx - 14, 0);
+        ctx.lineTo(dx, 9);
+        ctx.closePath();
+        ctx.fillStyle = isEven
+          ? "rgba(244, 210, 132, 0.14)"
+          : "rgba(154, 107, 255, 0.16)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(216, 178, 100, 0.35)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Overlay cached cathedral glass texture
+      if (this.glassTexture) {
+        ctx.save();
+        ctx.globalAlpha = 0.72;
+        ctx.drawImage(this.glassTexture, -R, -R, R * 2, R * 2);
+        ctx.restore();
+      }
 
       const ringCount = 5;
       for (let i = 1; i <= ringCount; i++) {
@@ -1155,6 +1357,46 @@
       ctx.strokeStyle = CONFIG.palette.brassDim;
       ctx.lineWidth = 1.5;
       ctx.stroke();
+
+      // Ornate scalloped rose-window outer arch ring
+      ctx.beginPath();
+      const scallopCount = 24;
+      for (let i = 0; i < scallopCount; i++) {
+        const a1 = (i / scallopCount) * TWO_PI;
+        const a2 = ((i + 1) / scallopCount) * TWO_PI;
+        const mid = (a1 + a2) * 0.5;
+        const x1 = Math.cos(a1) * (R + 18);
+        const y1 = Math.sin(a1) * (R + 18);
+        const x2 = Math.cos(a2) * (R + 18);
+        const y2 = Math.sin(a2) * (R + 18);
+        const cxOut = Math.cos(mid) * (R + 30);
+        const cyOut = Math.sin(mid) * (R + 30);
+        if (i === 0) ctx.moveTo(x1, y1);
+        ctx.quadraticCurveTo(cxOut, cyOut, x2, y2);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = "rgba(216, 178, 100, 0.26)";
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      // Cardinal diamond jewels (N/E/S/W)
+      for (let q = 0; q < 4; q++) {
+        ctx.save();
+        ctx.rotate(q * Math.PI * 0.5);
+        ctx.translate(R + 24, 0);
+        ctx.beginPath();
+        ctx.moveTo(9, 0);
+        ctx.lineTo(0, -6);
+        ctx.lineTo(-9, 0);
+        ctx.lineTo(0, 6);
+        ctx.closePath();
+        ctx.fillStyle = q % 2 === 0 ? CONFIG.palette.cyan : CONFIG.palette.violet;
+        ctx.fill();
+        ctx.strokeStyle = CONFIG.palette.brass;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+      }
 
       for (let deg = 0; deg < 360; deg += 5) {
         const rad = (deg * Math.PI) / 180;

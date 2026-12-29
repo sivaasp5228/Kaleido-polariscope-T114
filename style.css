@@ -1,6 +1,7 @@
 :root {
-  --bg-deep: #05070d;
-  --bg-radial: #0e1424;
+  --bg-deep: #040712;
+  --bg-radial: #0f1633;
+  --bg-violet: rgba(139, 92, 246, 0.14);
   --ink-primary: #eef4ff;
   --accent-gold: #f4c96b;
   --accent-cyan: #57e2e5;
@@ -20,7 +21,9 @@ body {
   height: 100%;
   overflow: hidden;
   background-color: var(--bg-deep);
-  background-image: radial-gradient(circle at 50% 50%, var(--bg-radial) 0%, var(--bg-deep) 78%);
+  background-image:
+    radial-gradient(circle at 50% 48%, var(--bg-violet) 0%, transparent 48%),
+    radial-gradient(circle at 50% 50%, var(--bg-radial) 0%, var(--bg-deep) 80%);
   color: var(--ink-primary);
   font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   user-select: none;
