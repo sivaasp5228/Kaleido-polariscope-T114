@@ -727,16 +727,49 @@
       }
       objs.revealedBridges = revealedCount;
 
-      // 5. Multiple Symmetry Axes
-      objs.symmetryAxes.length = 0;
-      const step = TWO_PI / symCount;
-      for (let i = 0; i < symCount; i++) {
-        objs.symmetryAxes.push({
-          angle: i * step + this.state.polarizerAngle * 0.25,
+      // 5. Multiple Symmetry Axes (independent drift, alignment, and danger threat)
+      if (objs.symmetryAxes.length !== symCount) {
+        const step = TWO_PI / symCount;
+        objs.symmetryAxes = Array.from({ length: symCount }, (_, i) => ({
+          baseAngle: i * step,
+          angle: i * step,
+          driftSpeed: 0.04 + (i % 3) * 0.025,
+          driftDir: i % 2 === 0 ? 1 : -1,
           length: objs.apertureRadius - 12,
           primary: i % 2 === 0,
           intensity,
-        });
+          alignment: 1,
+          danger: 0,
+          status: "stable",
+        }));
+      }
+
+      let totalAxisDanger = 0;
+      for (const axis of objs.symmetryAxes) {
+        axis.intensity = intensity;
+        axis.angle = normalizeAngle(
+          axis.angle + axis.driftSpeed * axis.driftDir * dt * (0.6 + level.targetDriftSpeed * 2.5)
+        );
+        const alignToShard = malusIntensity(this.state.polarizerAngle, axis.angle);
+        axis.alignment = alignToShard;
+
+        if (alignToShard >= 0.78) {
+          axis.danger = Math.max(0, axis.danger - dt * 0.45);
+        } else {
+          axis.danger = Math.min(1, axis.danger + dt * (0.04 + (1 - alignToShard) * 0.05));
+        }
+
+        axis.status =
+          axis.danger >= 0.7 ? "critical" : axis.danger >= 0.35 ? "drifting" : "stable";
+        totalAxisDanger += axis.danger;
+      }
+
+      const avgAxisDanger = objs.symmetryAxes.length > 0 ? totalAxisDanger / objs.symmetryAxes.length : 0;
+      if (avgAxisDanger > 0.55 && this.currentState === GAME_STATES.PLAYING) {
+        this.state.stealthExposure = Math.min(
+          1,
+          this.state.stealthExposure + dt * (avgAxisDanger - 0.5) * 0.14
+        );
       }
 
       // 6. Stress-Line Indicators
@@ -1441,6 +1474,30 @@
       this._renderOuterRing(ctx, cx, cy);
       this._renderAmbientMotes(ctx);
 
+      // Escalating crimson edge vignette distortion when stage danger rises
+      if (
+        this.currentState === GAME_STATES.PLAYING &&
+        this.state.stealthExposure > 0.42
+      ) {
+        const intensityV = clamp((this.state.stealthExposure - 0.42) / 0.58, 0, 1);
+        const pulseV = 0.72 + 0.28 * Math.sin(this.state.elapsed * (4 + intensityV * 6));
+        const vig = ctx.createRadialGradient(
+          cx,
+          cy,
+          CONFIG.apertureRadius * 0.65,
+          cx,
+          cy,
+          CONFIG.logicalWidth * 0.58
+        );
+        vig.addColorStop(0, "rgba(255, 45, 85, 0)");
+        vig.addColorStop(
+          1,
+          `rgba(255, 65, 95, ${(intensityV * pulseV * 0.34).toFixed(3)})`
+        );
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+      }
+
       this.uiButtons = [];
       const handler = this.stateHandlers[this.currentState];
       if (handler && typeof handler.render === "function") {
@@ -1756,20 +1813,38 @@
       const objs = this.gameplayObjects;
       if (!objs) return;
 
-      // 1. Multiple Symmetry Axes
+      // 1. Multiple Symmetry Axes with threat state indicators
       ctx.save();
       for (const axis of objs.symmetryAxes) {
         ctx.save();
         ctx.rotate(axis.angle);
-        ctx.setLineDash(axis.primary ? [10, 10] : [4, 12]);
-        ctx.strokeStyle = axis.primary
+        const isCrit = axis.status === "critical";
+        const isDrift = axis.status === "drifting";
+        ctx.setLineDash(isCrit ? [6, 5] : axis.primary ? [10, 10] : [4, 12]);
+        ctx.strokeStyle = isCrit
+          ? `rgba(255, 107, 122, ${(0.45 + 0.35 * Math.sin(this.state.elapsed * 8)).toFixed(3)})`
+          : isDrift
+          ? "rgba(244, 210, 132, 0.38)"
+          : axis.primary
           ? `rgba(154, 107, 255, ${(0.18 + axis.intensity * 0.16).toFixed(3)})`
           : `rgba(56, 232, 255, ${(0.12 + axis.intensity * 0.14).toFixed(3)})`;
-        ctx.lineWidth = axis.primary ? 1.2 : 0.9;
+        ctx.lineWidth = isCrit ? 2 : axis.primary ? 1.2 : 0.9;
         ctx.beginPath();
         ctx.moveTo(-axis.length, 0);
         ctx.lineTo(axis.length, 0);
         ctx.stroke();
+
+        // Rim warning chevron on critical misaligned axis
+        if (isCrit) {
+          ctx.setLineDash([]);
+          ctx.fillStyle = CONFIG.palette.danger;
+          ctx.beginPath();
+          ctx.moveTo(axis.length + 2, 0);
+          ctx.lineTo(axis.length - 8, -5);
+          ctx.lineTo(axis.length - 8, 5);
+          ctx.closePath();
+          ctx.fill();
+        }
         ctx.restore();
       }
       ctx.setLineDash([]);
