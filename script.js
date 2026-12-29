@@ -320,6 +320,7 @@
       this.showControlsModal = false;
       this.buttonHoverMap = new Map();
       this.audioCtx = null;
+      this.gameplayObjects = null;
 
       this.state = {
         elapsed: 0,
@@ -367,6 +368,7 @@
       this.state.crystals = this._createInitialCrystals();
       this.state.motes = this._createAmbientMotes();
       this.glassTexture = this._createGlassTexture();
+      this.gameplayObjects = this._createGameplayObjects();
       this._onResize();
       window.addEventListener("resize", this._onResize);
       this.input.attach();
@@ -520,6 +522,127 @@
         });
       }
       return motes;
+    }
+
+    _createGameplayObjects() {
+      const R = CONFIG.apertureRadius;
+      return {
+        polariscope: {
+          x: 0,
+          y: 0,
+          radius: 74,
+          innerRadius: 42,
+          rotation: 0,
+          shardCount: 6,
+          intensity: 0,
+        },
+        beam: {
+          x: 0,
+          y: 66,
+          width: 248,
+          height: 12,
+          rotation: 0,
+          maxTilt: 0.28,
+          stress: 0,
+        },
+        payload: {
+          x: 0,
+          y: 34,
+          width: 26,
+          height: 44,
+          rotation: 0,
+          slideOffset: 0,
+          stress: 0,
+          pulse: 0,
+        },
+        bridges: [
+          { x: -162, y: 84, width: 108, height: 14, rotation: -0.22, alpha: 0.42, stress: 0 },
+          { x: 162, y: 84, width: 108, height: 14, rotation: 0.22, alpha: 0.42, stress: 0 },
+          { x: -128, y: -116, width: 92, height: 10, rotation: 0.62, alpha: 0.3, stress: 0 },
+          { x: 128, y: -116, width: 92, height: 10, rotation: -0.62, alpha: 0.3, stress: 0 },
+        ],
+        symmetryAxes: [],
+        stressLines: Array.from({ length: 8 }, (_, i) => ({
+          angle: (i / 8) * TWO_PI,
+          length: 28 + (i % 3) * 14,
+          width: 1.4,
+          intensity: 0,
+          phase: i * 0.85,
+        })),
+        apertureRadius: R,
+      };
+    }
+
+    _updateGameplayObjects(dt) {
+      const objs = this.gameplayObjects;
+      if (!objs) return;
+
+      const intensity = this.state.intensity;
+      const symCount = this.state.symmetryCount;
+      const emitterNormX = clamp(
+        this.state.emitterX / CONFIG.emitterMaxOffset,
+        -1,
+        1
+      );
+
+      // 1. Symmetry-Shard Polariscope
+      objs.polariscope.rotation = this.state.polarizerAngle;
+      objs.polariscope.shardCount = Math.max(6, Math.floor(symCount));
+      objs.polariscope.intensity = intensity;
+
+      // 2. Tilting Support Beam
+      const targetTilt = clamp(
+        emitterNormX * objs.beam.maxTilt + Math.sin(this.state.polarizerAngle) * 0.06,
+        -objs.beam.maxTilt,
+        objs.beam.maxTilt
+      );
+      objs.beam.rotation += (targetTilt - objs.beam.rotation) * Math.min(1, dt * 6);
+      const structuralStress = clamp(
+        (1 - intensity) * 0.55 + Math.abs(objs.beam.rotation) * 1.4,
+        0,
+        1
+      );
+      objs.beam.stress = structuralStress;
+
+      // 3. Fragile Crystal Payload resting on the tilting beam
+      const targetSlide = objs.beam.rotation * 120;
+      objs.payload.slideOffset +=
+        (targetSlide - objs.payload.slideOffset) * Math.min(1, dt * 4.5);
+      objs.payload.x = Math.cos(objs.beam.rotation) * objs.payload.slideOffset;
+      objs.payload.y =
+        objs.beam.y -
+        28 +
+        Math.sin(objs.beam.rotation) * objs.payload.slideOffset;
+      objs.payload.rotation = objs.beam.rotation * 0.85;
+      objs.payload.stress = structuralStress;
+      objs.payload.pulse = 0.5 + 0.5 * Math.sin(this.state.elapsed * (3 + structuralStress * 6));
+
+      // 4. Transparent Glass Bridge Structures
+      for (const b of objs.bridges) {
+        b.stress = structuralStress;
+      }
+
+      // 5. Multiple Symmetry Axes
+      objs.symmetryAxes.length = 0;
+      const step = TWO_PI / symCount;
+      for (let i = 0; i < symCount; i++) {
+        objs.symmetryAxes.push({
+          angle: i * step + this.state.polarizerAngle * 0.25,
+          length: objs.apertureRadius - 12,
+          primary: i % 2 === 0,
+          intensity,
+        });
+      }
+
+      // 6. Stress-Line Indicators
+      for (const line of objs.stressLines) {
+        line.phase += dt * (2.5 + structuralStress * 5);
+        line.intensity = clamp(
+          structuralStress * (0.55 + 0.45 * Math.sin(line.phase)),
+          0,
+          1
+        );
+      }
     }
 
     _createGlassTexture() {
@@ -955,6 +1078,7 @@
       }
 
       this._animateAmbientField(dt, 0.55 + intensity * 1.15);
+      this._updateGameplayObjects(dt);
     }
 
     _updatePaused(dt, presses) {
@@ -1383,6 +1507,8 @@
         this.currentState === GAME_STATES.PAUSED;
 
       if (showAxes) {
+        this._renderGameplayObjects(ctx);
+
         ctx.save();
         ctx.rotate(targetAngle);
         ctx.setLineDash([8, 8]);
@@ -1453,6 +1579,176 @@
         ctx.stroke();
       }
 
+      ctx.restore();
+    }
+
+    _renderGameplayObjects(ctx) {
+      const objs = this.gameplayObjects;
+      if (!objs) return;
+
+      // 1. Multiple Symmetry Axes
+      ctx.save();
+      for (const axis of objs.symmetryAxes) {
+        ctx.save();
+        ctx.rotate(axis.angle);
+        ctx.setLineDash(axis.primary ? [10, 10] : [4, 12]);
+        ctx.strokeStyle = axis.primary
+          ? `rgba(154, 107, 255, ${(0.18 + axis.intensity * 0.16).toFixed(3)})`
+          : `rgba(56, 232, 255, ${(0.12 + axis.intensity * 0.14).toFixed(3)})`;
+        ctx.lineWidth = axis.primary ? 1.2 : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(-axis.length, 0);
+        ctx.lineTo(axis.length, 0);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // 2. Transparent Glass Bridge Structures
+      for (const b of objs.bridges) {
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.rotate(b.rotation);
+        const stressTint = b.stress > 0.65 ? "244, 210, 132" : "56, 232, 255";
+        ctx.fillStyle = `rgba(${stressTint}, ${(0.08 + b.alpha * 0.12).toFixed(3)})`;
+        ctx.fillRect(-b.width * 0.5, -b.height * 0.5, b.width, b.height);
+        ctx.strokeStyle = `rgba(${stressTint}, ${(0.3 + b.stress * 0.3).toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(-b.width * 0.5, -b.height * 0.5, b.width, b.height);
+
+        // Inner glass bevel line
+        ctx.beginPath();
+        ctx.moveTo(-b.width * 0.45, -b.height * 0.22);
+        ctx.lineTo(b.width * 0.45, -b.height * 0.22);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 3. Symmetry-Shard Polariscope
+      const p = objs.polariscope;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rotation);
+      const shardStep = TWO_PI / p.shardCount;
+      for (let i = 0; i < p.shardCount; i++) {
+        ctx.save();
+        ctx.rotate(i * shardStep);
+        ctx.beginPath();
+        ctx.moveTo(p.innerRadius, 0);
+        ctx.lineTo(p.radius, -10);
+        ctx.lineTo(p.radius + 14, 0);
+        ctx.lineTo(p.radius, 10);
+        ctx.closePath();
+        ctx.fillStyle =
+          i % 2 === 0
+            ? `rgba(56, 232, 255, ${(0.12 + p.intensity * 0.22).toFixed(3)})`
+            : `rgba(154, 107, 255, ${(0.14 + p.intensity * 0.22).toFixed(3)})`;
+        ctx.fill();
+        ctx.strokeStyle =
+          p.intensity >= this._getCurrentLevel().lockThreshold
+            ? CONFIG.palette.amber
+            : "rgba(216, 178, 100, 0.55)";
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // 4. Tilting Support Beam
+      const beam = objs.beam;
+      ctx.save();
+      ctx.translate(beam.x, beam.y);
+      ctx.rotate(beam.rotation);
+      const beamGrad = ctx.createLinearGradient(0, -beam.height * 0.5, 0, beam.height * 0.5);
+      beamGrad.addColorStop(0, "#d8b264");
+      beamGrad.addColorStop(0.5, "#1d2747");
+      beamGrad.addColorStop(1, "#8d6e35");
+      ctx.fillStyle = beamGrad;
+      roundRectPath(ctx, -beam.width * 0.5, -beam.height * 0.5, beam.width, beam.height, 4);
+      ctx.fill();
+      ctx.strokeStyle =
+        beam.stress > 0.72
+          ? "rgba(255, 107, 122, 0.75)"
+          : "rgba(216, 178, 100, 0.65)";
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      // Fulcrum jewel
+      ctx.beginPath();
+      ctx.arc(0, beam.height * 0.5 + 3, 6, 0, TWO_PI);
+      ctx.fillStyle = CONFIG.palette.cyan;
+      ctx.fill();
+      ctx.strokeStyle = CONFIG.palette.brass;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+
+      // 5. Fragile Crystal Payload
+      const c = objs.payload;
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.rotation);
+
+      // Stress glow halo
+      const haloColor =
+        c.stress > 0.7
+          ? `rgba(255, 107, 122, ${(0.22 + c.pulse * 0.18).toFixed(3)})`
+          : c.stress > 0.4
+          ? `rgba(244, 210, 132, ${(0.18 + c.pulse * 0.12).toFixed(3)})`
+          : `rgba(56, 232, 255, ${(0.16 + c.pulse * 0.14).toFixed(3)})`;
+      ctx.fillStyle = haloColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, c.height * 0.55, 0, TWO_PI);
+      ctx.fill();
+
+      // Diamond crystal body
+      ctx.beginPath();
+      ctx.moveTo(0, -c.height * 0.5);
+      ctx.lineTo(c.width * 0.5, 0);
+      ctx.lineTo(0, c.height * 0.5);
+      ctx.lineTo(-c.width * 0.5, 0);
+      ctx.closePath();
+      const cGrad = ctx.createLinearGradient(-c.width * 0.5, -c.height * 0.5, c.width * 0.5, c.height * 0.5);
+      cGrad.addColorStop(0, "rgba(238, 244, 255, 0.92)");
+      cGrad.addColorStop(0.5, c.stress > 0.7 ? "#ff6b7a" : "#9a6bff");
+      cGrad.addColorStop(1, "rgba(56, 232, 255, 0.8)");
+      ctx.fillStyle = cGrad;
+      ctx.fill();
+      ctx.strokeStyle = CONFIG.palette.amber;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Internal facet line
+      ctx.beginPath();
+      ctx.moveTo(0, -c.height * 0.5);
+      ctx.lineTo(0, c.height * 0.5);
+      ctx.moveTo(-c.width * 0.5, 0);
+      ctx.lineTo(c.width * 0.5, 0);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // 6. Stress-Line Indicators radiating from crystal
+      if (c.stress > 0.25) {
+        for (const line of objs.stressLines) {
+          if (line.intensity <= 0.15) continue;
+          ctx.save();
+          ctx.rotate(line.angle);
+          ctx.beginPath();
+          ctx.moveTo(c.width * 0.58, 0);
+          ctx.lineTo(c.width * 0.58 + line.length * line.intensity, 0);
+          ctx.strokeStyle =
+            c.stress > 0.7
+              ? `rgba(255, 107, 122, ${(line.intensity * 0.8).toFixed(3)})`
+              : `rgba(244, 210, 132, ${(line.intensity * 0.65).toFixed(3)})`;
+          ctx.lineWidth = line.width;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
       ctx.restore();
     }
 
