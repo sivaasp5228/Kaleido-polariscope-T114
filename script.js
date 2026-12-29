@@ -43,6 +43,54 @@
       hueShift: 45,
       advanced: true,
     },
+    {
+      id: 3,
+      name: "Vernier Drift",
+      symmetryIndex: 2, // 10-fold
+      requiredHarmonics: 5,
+      timeLimit: 58,
+      lockThreshold: 0.962,
+      lockHoldSeconds: 0.78,
+      targetDriftSpeed: 0.15,
+      hueShift: 110,
+      advanced: true,
+    },
+    {
+      id: 4,
+      name: "Harmonic Eclipse",
+      symmetryIndex: 3, // 12-fold
+      requiredHarmonics: 6,
+      timeLimit: 65,
+      lockThreshold: 0.968,
+      lockHoldSeconds: 0.82,
+      targetDriftSpeed: 0.2,
+      hueShift: 185,
+      advanced: true,
+    },
+    {
+      id: 5,
+      name: "Obsidian Prism",
+      symmetryIndex: 3, // 12-fold
+      requiredHarmonics: 7,
+      timeLimit: 68,
+      lockThreshold: 0.974,
+      lockHoldSeconds: 0.86,
+      targetDriftSpeed: 0.26,
+      hueShift: 245,
+      advanced: true,
+    },
+    {
+      id: 6,
+      name: "Sovereign Apex",
+      symmetryIndex: 3, // 12-fold
+      requiredHarmonics: 8,
+      timeLimit: 72,
+      lockThreshold: 0.98,
+      lockHoldSeconds: 0.9,
+      targetDriftSpeed: 0.32,
+      hueShift: 310,
+      advanced: true,
+    },
   ]);
 
   const CONFIG = Object.freeze({
@@ -328,7 +376,7 @@
         masterVolume: 0.8,
         lastRotTick: 0,
         levelIndex: 0,
-        unlockedLevel: 0,
+        unlockedLevel: LEVELS.length - 1,
         bestScore: 0,
         levelScore: 0,
         totalScore: 0,
@@ -1136,6 +1184,10 @@
         }
         if (code === "Digit1") this._selectAndPlayLevel(0);
         else if (code === "Digit2") this._selectAndPlayLevel(1);
+        else if (code === "Digit3") this._selectAndPlayLevel(2);
+        else if (code === "Digit4") this._selectAndPlayLevel(3);
+        else if (code === "Digit5") this._selectAndPlayLevel(4);
+        else if (code === "Digit6") this._selectAndPlayLevel(5);
       }
     }
 
@@ -2500,25 +2552,28 @@
       const cx = CONFIG.logicalWidth * 0.5;
       const cy = CONFIG.logicalHeight * 0.5;
 
-      this._drawPanel(ctx, cx - 340, cy - 165, 680, 330);
+      this._drawPanel(ctx, cx - 340, cy - 245, 680, 490);
 
       ctx.save();
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.font = "700 28px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = CONFIG.palette.brass;
-      ctx.fillText("LEVEL SELECTION", cx, cy - 114);
+      ctx.fillText("LEVEL SELECTION", cx, cy - 200);
       ctx.restore();
 
       const cardW = 290;
-      const cardH = 120;
-      const gapX = 28;
+      const cardH = 88;
+      const gapX = 24;
+      const gapY = 16;
       const startX = cx - cardW - gapX * 0.5;
-      const startY = cy - 62;
+      const startY = cy - 158;
 
       LEVELS.forEach((level, idx) => {
-        const x = startX + idx * (cardW + gapX);
-        const y = startY;
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const x = startX + col * (cardW + gapX);
+        const y = startY + row * (cardH + gapY);
         const locked = idx > this.state.unlockedLevel;
         const fold = CONFIG.symmetryOptions[level.symmetryIndex];
 
@@ -2536,21 +2591,21 @@
             id: `level_card_${level.id}`,
             disabled: locked,
             accent: idx === this.state.levelIndex && !locked,
-            font: "700 17px 'Segoe UI', system-ui, sans-serif",
+            font: "700 15px 'Segoe UI', system-ui, sans-serif",
           }
         );
 
         ctx.save();
         ctx.textAlign = "center";
         ctx.textBaseline = "bottom";
-        ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
+        ctx.font = "500 11px 'Segoe UI', system-ui, sans-serif";
         ctx.fillStyle = locked
           ? "rgba(238, 244, 255, 0.25)"
           : CONFIG.palette.muted;
         ctx.fillText(
           `${fold}-Fold  ·  ${level.requiredHarmonics} Harmonics  ·  ${level.timeLimit}s`,
           x + cardW * 0.5,
-          y + cardH - 16
+          y + cardH - 10
         );
         ctx.restore();
       });
@@ -2558,7 +2613,7 @@
       this._drawButton(
         ctx,
         cx - 110,
-        cy + 92,
+        cy + 184,
         220,
         42,
         "BACK TO MENU (Esc)",
