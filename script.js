@@ -346,6 +346,8 @@
         elapsed: 0,
         fps: 60,
         soundEnabled: true,
+        masterVolume: 0.8,
+        lastRotTick: 0,
         levelIndex: 0,
         unlockedLevel: 0,
         bestScore: 0,
@@ -446,6 +448,7 @@
           enter: () => {
             this.state.pulseFlash = 0.9;
             this._spawnRipple(0, 0, CONFIG.palette.amber, CONFIG.apertureRadius * 1.15);
+            this._playVictoryChord();
             if (this.state.levelIndex + 1 > this.state.unlockedLevel) {
               this.state.unlockedLevel = Math.min(
                 LEVELS.length - 1,
@@ -463,6 +466,7 @@
           enter: () => {
             this.state.pulseFlash = 0.6;
             this._spawnRipple(0, 0, CONFIG.palette.danger, CONFIG.apertureRadius);
+            this._playDefeatChord();
             if (this.state.totalScore > this.state.bestScore) {
               this.state.bestScore = this.state.totalScore;
             }
@@ -891,7 +895,7 @@
      * Lightweight Web Audio Synthesizer (no external audio files)
      * ----------------------------------------------------------------------- */
     _playTone(freq, duration = 0.09, type = "sine", volume = 0.045) {
-      if (!this.state.soundEnabled) return;
+      if (!this.state.soundEnabled || this.state.masterVolume <= 0) return;
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return;
@@ -902,9 +906,10 @@
         const now = this.audioCtx.currentTime;
         const osc = this.audioCtx.createOscillator();
         const gain = this.audioCtx.createGain();
+        const scaledVol = Math.max(0.0001, volume * this.state.masterVolume);
         osc.type = type;
         osc.frequency.setValueAtTime(freq, now);
-        gain.gain.setValueAtTime(volume, now);
+        gain.gain.setValueAtTime(scaledVol, now);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
         osc.connect(gain);
         gain.connect(this.audioCtx.destination);
@@ -913,6 +918,37 @@
       } catch (_err) {
         // Ignore audio errors in restricted environments
       }
+    }
+
+    _playRotationTick() {
+      const now = this.state.elapsed;
+      if (now - this.state.lastRotTick < 0.14) return;
+      this.state.lastRotTick = now;
+      this._playTone(320 + this.state.intensity * 180, 0.035, "sine", 0.016);
+    }
+
+    _playVictoryChord() {
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+        setTimeout(() => this._playTone(f, 0.28, "triangle", 0.05), idx * 75);
+      });
+    }
+
+    _playDefeatChord() {
+      [293.66, 261.63, 220.0].forEach((f, idx) => {
+        setTimeout(() => this._playTone(f, 0.3, "sawtooth", 0.035), idx * 95);
+      });
+    }
+
+    _adjustVolume(delta) {
+      this.state.masterVolume = clamp(
+        Math.round((this.state.masterVolume + delta) * 10) / 10,
+        0,
+        1
+      );
+      if (this.state.masterVolume > 0 && !this.state.soundEnabled) {
+        this.state.soundEnabled = true;
+      }
+      this._playTone(587.33, 0.07, "sine", 0.04);
     }
 
     _toggleSound() {
@@ -1205,11 +1241,13 @@
         this.state.polarizerAngle = normalizeAngle(
           this.state.polarizerAngle - rotSpeed * dt
         );
+        this._playRotationTick();
       }
       if (this.input.isDown("KeyE")) {
         this.state.polarizerAngle = normalizeAngle(
           this.state.polarizerAngle + rotSpeed * dt
         );
+        this._playRotationTick();
       }
 
       const wheel = this.input.consumeWheel();
@@ -1218,6 +1256,7 @@
           this.state.polarizerAngle +
             wheel * CONFIG.wheelRotateStep * (fine ? 0.5 : 1)
         );
+        this._playRotationTick();
       }
 
       // Emitter movement
@@ -1717,6 +1756,18 @@
         ctx.drawImage(this.glassTexture, -R, -R, R * 2, R * 2);
         ctx.restore();
       }
+
+      // Animated sweeping stained-glass light glint
+      ctx.save();
+      const glintAngle = this.state.elapsed * 0.18;
+      ctx.rotate(glintAngle);
+      const glintGrad = ctx.createLinearGradient(-R, -R * 0.25, R, R * 0.25);
+      glintGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
+      glintGrad.addColorStop(0.5, "rgba(238, 244, 255, 0.045)");
+      glintGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = glintGrad;
+      ctx.fillRect(-R, -R * 0.28, R * 2, R * 0.56);
+      ctx.restore();
 
       const ringCount = 5;
       for (let i = 1; i <= ringCount; i++) {
@@ -2320,7 +2371,7 @@
       );
       ctx.restore();
 
-      const soundLabel = `SOUND: ${this.state.soundEnabled ? "ON" : "OFF"} (M)`;
+      const soundLabel = `SOUND: ${this.state.soundEnabled ? `ON · ${Math.round(this.state.masterVolume * 100)}%` : "OFF"} (M)`;
       const actions = this._getMainMenuActions();
 
       this._drawButton(
