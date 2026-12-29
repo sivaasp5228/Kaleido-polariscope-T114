@@ -566,6 +566,12 @@
           height: 44,
           rotation: 0,
           slideOffset: 0,
+          velocity: 0,
+          gravity: 260,
+          damping: 2.6,
+          safeTiltLimit: 0.12,
+          maxOffset: 108,
+          stability: 1,
           stress: 0,
           pulse: 0,
         },
@@ -618,18 +624,44 @@
       );
       objs.beam.stress = structuralStress;
 
-      // 3. Fragile Crystal Payload resting on the tilting beam
-      const targetSlide = objs.beam.rotation * 120;
-      objs.payload.slideOffset +=
-        (targetSlide - objs.payload.slideOffset) * Math.min(1, dt * 4.5);
-      objs.payload.x = Math.cos(objs.beam.rotation) * objs.payload.slideOffset;
-      objs.payload.y =
-        objs.beam.y -
-        28 +
-        Math.sin(objs.beam.rotation) * objs.payload.slideOffset;
-      objs.payload.rotation = objs.beam.rotation * 0.85;
-      objs.payload.stress = structuralStress;
-      objs.payload.pulse = 0.5 + 0.5 * Math.sin(this.state.elapsed * (3 + structuralStress * 6));
+      // 3. Fragile Crystal Payload physics simulation (balance, gravity, displacement, stability)
+      const pLoad = objs.payload;
+      const tilt = objs.beam.rotation;
+      const absTilt = Math.abs(tilt);
+      const gravAccel = pLoad.gravity * Math.sin(tilt);
+
+      if (absTilt > pLoad.safeTiltLimit) {
+        // Beyond safe limit: gravity gradually pulls crystal away from center
+        pLoad.velocity += gravAccel * dt * 1.45;
+      } else {
+        // Within safe limit: gentle centering balance force
+        pLoad.velocity += (-pLoad.slideOffset * 3.8 + gravAccel * 0.35) * dt;
+      }
+
+      pLoad.velocity *= Math.max(0, 1 - pLoad.damping * dt);
+      pLoad.slideOffset = clamp(
+        pLoad.slideOffset + pLoad.velocity * dt,
+        -pLoad.maxOffset,
+        pLoad.maxOffset
+      );
+
+      pLoad.x = Math.cos(tilt) * pLoad.slideOffset;
+      pLoad.y = objs.beam.y - 28 + Math.sin(tilt) * pLoad.slideOffset;
+      pLoad.rotation = tilt * 0.9;
+      pLoad.stability = clamp(
+        1 - Math.abs(pLoad.slideOffset) / pLoad.maxOffset,
+        0,
+        1
+      );
+      pLoad.stress = clamp(structuralStress * 0.7 + (1 - pLoad.stability) * 0.55, 0, 1);
+      pLoad.pulse =
+        0.5 + 0.5 * Math.sin(this.state.elapsed * (3 + pLoad.stress * 6));
+
+      if (pLoad.stability <= 0.08 && this.currentState === GAME_STATES.PLAYING) {
+        this._playTone(146.83, 0.25, "sawtooth", 0.05);
+        this.transitionTo(GAME_STATES.GAME_OVER);
+        return;
+      }
 
       // 4. Transparent Glass Bridge Structures & progressive stress-line detection
       const cx = CONFIG.logicalWidth * 0.5;
@@ -1875,6 +1907,16 @@
       ctx.lineWidth = 1.3;
       ctx.stroke();
 
+      // Safe-zone balance markers on the beam
+      ctx.strokeStyle = "rgba(62, 245, 197, 0.6)";
+      ctx.lineWidth = 1.5;
+      for (const markX of [-36, 36]) {
+        ctx.beginPath();
+        ctx.moveTo(markX, -beam.height * 0.5 - 2);
+        ctx.lineTo(markX, beam.height * 0.5 + 2);
+        ctx.stroke();
+      }
+
       // Fulcrum jewel
       ctx.beginPath();
       ctx.arc(0, beam.height * 0.5 + 3, 6, 0, TWO_PI);
@@ -1883,6 +1925,23 @@
       ctx.strokeStyle = CONFIG.palette.brass;
       ctx.lineWidth = 1.4;
       ctx.stroke();
+      ctx.restore();
+
+      // Crystal stability micro-gauge below beam fulcrum
+      const stab = objs.payload.stability;
+      const sbW = 92;
+      const sbH = 5;
+      const sbX = beam.x - sbW * 0.5;
+      const sbY = beam.y + 20;
+      ctx.save();
+      ctx.fillStyle = "rgba(7, 11, 24, 0.8)";
+      ctx.fillRect(sbX, sbY, sbW, sbH);
+      ctx.fillStyle =
+        stab > 0.6 ? "#3ef5c5" : stab > 0.3 ? CONFIG.palette.amber : CONFIG.palette.danger;
+      ctx.fillRect(sbX, sbY, sbW * stab, sbH);
+      ctx.strokeStyle = "rgba(216, 178, 100, 0.4)";
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(sbX, sbY, sbW, sbH);
       ctx.restore();
 
       // 5. Fragile Crystal Payload
