@@ -36,11 +36,12 @@
       name: "Chromatic Axis",
       symmetryIndex: 1, // 8-fold
       requiredHarmonics: 4,
-      timeLimit: 50,
-      lockThreshold: 0.955,
-      lockHoldSeconds: 0.75,
-      targetDriftSpeed: 0.08,
+      timeLimit: 48,
+      lockThreshold: 0.958,
+      lockHoldSeconds: 0.72,
+      targetDriftSpeed: 0.12,
       hueShift: 45,
+      advanced: true,
     },
     {
       id: 3,
@@ -553,10 +554,20 @@
     _createGameplayObjects(level = LEVELS[0]) {
       const R = CONFIG.apertureRadius;
       const isStarter = Boolean(level && level.guided);
+      const isAdvanced = Boolean(level && level.advanced);
       const bridges = isStarter
         ? [
             { x: -162, y: 84, width: 112, height: 16, rotation: -0.22, hiddenAngle: 0.42, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.46, stress: 0 },
             { x: 162, y: 84, width: 112, height: 16, rotation: 0.22, hiddenAngle: 1.18, safe: false, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.46, stress: 0 },
+          ]
+        : isAdvanced
+        ? [
+            { x: -168, y: 84, width: 106, height: 15, rotation: -0.24, hiddenAngle: 0.35, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.42, stress: 0 },
+            { x: 168, y: 84, width: 106, height: 15, rotation: 0.24, hiddenAngle: 1.02, safe: false, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.42, stress: 0 },
+            { x: -146, y: -96, width: 96, height: 14, rotation: 0.56, hiddenAngle: 1.68, safe: false, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.36, stress: 0 },
+            { x: 146, y: -96, width: 96, height: 14, rotation: -0.56, hiddenAngle: 2.28, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.36, stress: 0 },
+            { x: 0, y: -158, width: 110, height: 13, rotation: 0, hiddenAngle: 2.75, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.34, stress: 0 },
+            { x: 0, y: 158, width: 108, height: 13, rotation: 0, hiddenAngle: 0.72, safe: false, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.34, stress: 0 },
           ]
         : [
             { x: -162, y: 84, width: 108, height: 16, rotation: -0.22, hiddenAngle: 0.42, safe: true, reveal: 0, chimed: false, integrity: 100, status: "hidden", hovered: false, alpha: 0.42, stress: 0 },
@@ -581,7 +592,7 @@
           height: 12,
           rotation: 0,
           angularVelocity: 0,
-          maxTilt: isStarter ? 0.2 : 0.28,
+          maxTilt: isStarter ? 0.2 : isAdvanced ? 0.3 : 0.28,
           stress: 0,
           stabilityLevel: "safe",
         },
@@ -593,9 +604,9 @@
           rotation: 0,
           slideOffset: 0,
           velocity: 0,
-          gravity: isStarter ? 175 : 260,
-          damping: 2.6,
-          safeTiltLimit: isStarter ? 0.16 : 0.12,
+          gravity: isStarter ? 175 : isAdvanced ? 295 : 260,
+          damping: isAdvanced ? 2.3 : 2.6,
+          safeTiltLimit: isStarter ? 0.16 : isAdvanced ? 0.1 : 0.12,
           maxOffset: 108,
           stability: 1,
           stress: 0,
