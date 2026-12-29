@@ -36,10 +36,10 @@
       name: "Chromatic Axis",
       symmetryIndex: 1, // 8-fold
       requiredHarmonics: 4,
-      timeLimit: 48,
-      lockThreshold: 0.958,
+      timeLimit: 52,
+      lockThreshold: 0.955,
       lockHoldSeconds: 0.72,
-      targetDriftSpeed: 0.12,
+      targetDriftSpeed: 0.1,
       hueShift: 45,
       advanced: true,
     },
@@ -490,6 +490,8 @@
       this.previousState = this.currentState;
       this.currentState = nextState;
       this.uiButtons = [];
+      this.input.consumePresses();
+      this.input.consumeWheel();
       const handler = this.stateHandlers[nextState];
       if (typeof handler.enter === "function") {
         handler.enter(options);
@@ -614,9 +616,9 @@
           rotation: 0,
           slideOffset: 0,
           velocity: 0,
-          gravity: isStarter ? 175 : isAdvanced ? 295 : 260,
-          damping: isAdvanced ? 2.3 : 2.6,
-          safeTiltLimit: isStarter ? 0.16 : isAdvanced ? 0.1 : 0.12,
+          gravity: isStarter ? 175 : isAdvanced ? 275 : 260,
+          damping: isAdvanced ? 2.4 : 2.6,
+          safeTiltLimit: isStarter ? 0.16 : isAdvanced ? 0.11 : 0.12,
           maxOffset: 108,
           stability: 1,
           stress: 0,
@@ -1344,7 +1346,8 @@
         );
       } else {
         this.state.alignmentZone = "misaligned";
-        const dangerRate = 0.12 + (1 - intensity) * 0.16;
+        const baseDanger = level.guided ? 0.08 : 0.11;
+        const dangerRate = baseDanger + (1 - intensity) * (level.guided ? 0.12 : 0.15);
         this.state.stealthExposure = Math.min(
           1,
           this.state.stealthExposure + dt * dangerRate
